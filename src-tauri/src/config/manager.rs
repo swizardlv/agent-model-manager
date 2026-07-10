@@ -1,18 +1,90 @@
 use std::path::{Path, PathBuf};
 use std::fs;
-use crate::config::schema::{OpenClawConfig, ManagerMetadata, ProviderConfig, ModelConfigObject};
+use crate::config::schema::{OpenClawConfig, ManagerMetadata, ProviderConfig, ModelConfigObject, HermesConfigYaml, GlobalMetadata};
 
 pub struct ConfigManager {
-    config_path: PathBuf,
-    meta_path: PathBuf,
+    global_meta_path: PathBuf,
+    pub global_metadata: GlobalMetadata,
+    pub config_path: PathBuf,
+    pub meta_path: PathBuf,
     pub config: OpenClawConfig,
     pub metadata: ManagerMetadata,
 }
 
 impl ConfigManager {
-    /// 构造一个新的配置管理器
-    pub fn new(config_path: PathBuf, meta_path: PathBuf) -> Self {
+    /// 构造配置管理器
+    pub fn new(global_meta_path: PathBuf) -> Self {
+        let mut manager = Self {
+            global_meta_path,
+            global_metadata: GlobalMetadata::default(),
+            config_path: PathBuf::new(),
+            meta_path: PathBuf::new(),
+            config: OpenClawConfig::default(),
+            metadata: ManagerMetadata::default(),
+        };
+        let _ = manager.load_global_metadata();
+        manager.resolve_paths();
+        manager
+    }
+
+    pub fn resolve_paths(&mut self) {
+        let base_dir = self.global_meta_path.parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| {
+                let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+                home.join(".openclaw")
+            });
+            
+        let active = self.global_metadata.active_agent.as_deref().unwrap_or("openclaw");
+        
+        if active == "hermes" {
+            let hermes_dir = if base_dir.ends_with(".openclaw") {
+                base_dir.parent().unwrap_or(&base_dir).join(".hermes")
+            } else {
+                base_dir.clone()
+            };
+            self.config_path = hermes_dir.join("config.yaml");
+            self.meta_path = hermes_dir.join("model_manager_metadata.json");
+        } else {
+            let openclaw_dir = if base_dir.ends_with(".openclaw") {
+                base_dir.clone()
+            } else {
+                base_dir.clone()
+            };
+            self.config_path = openclaw_dir.join("openclaw.json");
+            self.meta_path = openclaw_dir.join("model_manager_metadata.json");
+        }
+    }
+
+    pub fn load_global_metadata(&mut self) -> Result<(), String> {
+        if self.global_meta_path.exists() {
+            let content = fs::read_to_string(&self.global_meta_path)
+                .map_err(|e| format!("Failed to read global metadata: {}", e))?;
+            let global: GlobalMetadata = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse global metadata: {}", e))?;
+            self.global_metadata = global;
+        } else {
+            self.global_metadata = GlobalMetadata::default();
+        }
+        Ok(())
+    }
+
+    pub fn save_global_metadata(&self) -> Result<(), String> {
+        if let Some(parent) = self.global_meta_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let content = serde_json::to_string_pretty(&self.global_metadata)
+            .map_err(|e| format!("Failed to serialize global metadata: {}", e))?;
+        fs::write(&self.global_meta_path, content)
+            .map_err(|e| format!("Failed to write global metadata: {}", e))?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn new_test(config_path: PathBuf, meta_path: PathBuf) -> Self {
         Self {
+            global_meta_path: meta_path.clone(),
+            global_metadata: GlobalMetadata::default(),
             config_path,
             meta_path,
             config: OpenClawConfig::default(),
@@ -168,7 +240,179 @@ impl ConfigManager {
 
     /// 加载配置文件与元数据
     pub fn load(&mut self) -> Result<(), String> {
-        // 1. 读取主配置文件
+        // 1. 重新加载全局元数据并更新自适应路径
+        self.load_global_metadata()?;
+        self.resolve_paths();
+
+        // 2. 读取专属的元数据文件
+        if self.meta_path.exists() {
+            let content = fs::read_to_string(&self.meta_path)
+                .map_err(|e| format!("Failed to read metadata file: {}", e))?;
+            let metadata: ManagerMetadata = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse metadata file: {}", e))?;
+            self.metadata = metadata;
+        } else {
+            self.metadata = ManagerMetadata::default();
+        }
+
+        // 同步全局变量到 metadata 结构中，保障前端字段取值连贯
+        self.metadata.active_agent = self.global_metadata.active_agent.clone();
+        self.metadata.custom_binary_path = self.global_metadata.custom_binary_path.clone();
+
+        // 3. 根据 active_agent 分支加载不同的主体配置
+        let active = self.global_metadata.active_agent.as_deref().unwrap_or("openclaw");
+        if active == "hermes" {
+            let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+            let hermes_dir = home.join(".hermes");
+            let hermes_config_path = hermes_dir.join("config.yaml");
+            let hermes_env_path = hermes_dir.join(".env");
+
+            let mut hermes_yaml = HermesConfigYaml::default();
+            if hermes_config_path.exists() {
+                if let Ok(yaml_content) = fs::read_to_string(&hermes_config_path) {
+                    if let Ok(parsed) = serde_yaml::from_str::<HermesConfigYaml>(&yaml_content) {
+                        hermes_yaml = parsed;
+                    }
+                }
+            }
+
+            let envs = load_env_file(&hermes_env_path);
+            let mut claw_config = OpenClawConfig::default();
+
+            if let Some(ref model_conf) = hermes_yaml.model {
+                let model_id = model_conf.default_model.as_ref()
+                    .or(model_conf.model.as_ref());
+                
+                if let (Some(ref prov), Some(ref model)) = (&model_conf.provider, model_id) {
+                    claw_config.agents.defaults.model.primary = Some(format!("{}/{}", prov, model));
+                }
+            }
+
+            // 动态注入内置推荐的官方提供商及模型列表
+            let list_providers = crate::scraper::ScraperManager::get_builtin_providers();
+
+            for prov_info in list_providers {
+                let prov_id = &prov_info.id;
+                let env_key = get_hermes_env_key(prov_id);
+                let api_key = envs.get(&env_key).cloned();
+                
+                let mut prov_config = ProviderConfig::default();
+                prov_config.api_key = api_key;
+
+                if let Some(ref model_conf) = hermes_yaml.model {
+                    if model_conf.provider.as_deref() == Some(prov_id) {
+                        prov_config.base_url = model_conf.base_url.clone();
+                    }
+                }
+
+                // 转换内置模型为 ModelConfigObject
+                let mut models = Vec::new();
+                for m_id in &prov_info.default_models {
+                    models.push(ModelConfigObject {
+                        id: m_id.clone(),
+                        name: Some(m_id.clone()),
+                        context_window: None,
+                        max_tokens: None,
+                        extra: std::collections::HashMap::new(),
+                    });
+                }
+
+                // 如果当前主模型是这个 provider 的，但不在内置推荐列表里，也给它加上
+                if let Some(ref primary) = claw_config.agents.defaults.model.primary {
+                    if let Some(pos) = primary.find('/') {
+                        let primary_prov = &primary[..pos];
+                        let primary_model = &primary[pos + 1..];
+                        if primary_prov == prov_id && !prov_info.default_models.contains(&primary_model.to_string()) {
+                            models.push(ModelConfigObject {
+                                id: primary_model.to_string(),
+                                name: Some(primary_model.to_string()),
+                                context_window: None,
+                                max_tokens: None,
+                                extra: std::collections::HashMap::new(),
+                            });
+                        }
+                    }
+                }
+
+                prov_config.models = models;
+                claw_config.models.providers.insert(prov_id.clone(), prov_config);
+            }
+
+            // 还需支持一些其它不在内置推荐里的 Provider（如 novita, zai, kimi-coding-cn, stepfun 等）
+            let other_provider_ids = vec![
+                "openai-api", "nvidia", "xai", "alibaba", "novita", "zai",
+                "kimi-coding", "kimi-coding-cn", "arcee", "gmi", "kilocode", "xiaomi",
+                "tencent-tokenhub", "opencode-zen", "opencode-go", "huggingface", "stepfun"
+            ];
+            for prov_id in other_provider_ids {
+                if !claw_config.models.providers.contains_key(prov_id) {
+                    let env_key = get_hermes_env_key(prov_id);
+                    let api_key = envs.get(&env_key).cloned();
+                    let mut prov_config = ProviderConfig::default();
+                    prov_config.api_key = api_key;
+
+                    if let Some(ref model_conf) = hermes_yaml.model {
+                        if model_conf.provider.as_deref() == Some(prov_id) {
+                            prov_config.base_url = model_conf.base_url.clone();
+                        }
+                    }
+
+                    // 填充主模型作为唯一模型
+                    if let Some(ref primary) = claw_config.agents.defaults.model.primary {
+                        if let Some(pos) = primary.find('/') {
+                            let primary_prov = &primary[..pos];
+                            let primary_model = &primary[pos + 1..];
+                            if primary_prov == prov_id {
+                                prov_config.models.push(ModelConfigObject {
+                                    id: primary_model.to_string(),
+                                    name: Some(primary_model.to_string()),
+                                    context_window: None,
+                                    max_tokens: None,
+                                    extra: std::collections::HashMap::new(),
+                                });
+                            }
+                        }
+                    }
+                    claw_config.models.providers.insert(prov_id.to_string(), prov_config);
+                }
+            }
+
+            // 确保当前 primary 模型对应的 provider 存在于列表中，不存在则作为自定义 Provider 动态注入（例如 n1n）
+            if let Some(ref primary) = claw_config.agents.defaults.model.primary {
+                if let Some(pos) = primary.find('/') {
+                    let primary_prov = &primary[..pos];
+                    let primary_model = &primary[pos + 1..];
+                    
+                    if !claw_config.models.providers.contains_key(primary_prov) {
+                        let env_key = get_hermes_env_key(primary_prov);
+                        let api_key = envs.get(&env_key).cloned();
+                        let mut prov_config = ProviderConfig::default();
+                        prov_config.api_key = api_key;
+                        
+                        if let Some(ref model_conf) = hermes_yaml.model {
+                            if model_conf.provider.as_deref() == Some(primary_prov) {
+                                prov_config.base_url = model_conf.base_url.clone();
+                            }
+                        }
+                        
+                        prov_config.models.push(ModelConfigObject {
+                            id: primary_model.to_string(),
+                            name: Some(primary_model.to_string()),
+                            context_window: None,
+                            max_tokens: None,
+                            extra: std::collections::HashMap::new(),
+                        });
+                        
+                        claw_config.models.providers.insert(primary_prov.to_string(), prov_config);
+                    }
+                }
+            }
+
+            self.config = claw_config;
+            return Ok(());
+        }
+
+        // 3. 如果是 openclaw，则按原逻辑加载
         if self.config_path.exists() {
             let content = fs::read_to_string(&self.config_path)
                 .map_err(|e| format!("Failed to read config file: {}", e))?;
@@ -181,36 +425,120 @@ impl ConfigManager {
             self.config = OpenClawConfig::default();
         }
 
-        // 2. 读取元数据文件
-        if self.meta_path.exists() {
-            let content = fs::read_to_string(&self.meta_path)
-                .map_err(|e| format!("Failed to read metadata file: {}", e))?;
-            let metadata: ManagerMetadata = serde_json::from_str(&content)
-                .map_err(|e| format!("Failed to parse metadata file: {}", e))?;
-            self.metadata = metadata;
-        } else {
-            self.metadata = ManagerMetadata::default();
-        }
-
-        // 3. 根据禁用元数据修剪配置中的活跃模型
+        // 根据禁用元数据修剪配置中的活跃模型
         self.apply_disabled_filter();
 
-        // 4. 清理任何反序列化阶段由于错误被包含进来的 "extra" 非法属性项
+        // 清理任何反序列化阶段由于错误被包含进来的 "extra" 非法属性项
         self.clean_extra_fields();
 
-        // 5. 将被禁用的空 Provider 配置从元数据备份中还原拼回到内存中
+        // 将被禁用的空 Provider 配置从元数据备份中还原拼回到内存中
         let provider_backups = self.metadata.disabled_provider_configs.clone();
         self.restore_empty_providers(&provider_backups);
 
-        // 6. 将被禁用的模型配置从元数据备份中还原拼回到内存配置里，以备前端渲染和管理
+        // 将被禁用的模型配置从元数据备份中还原拼回到内存配置里，以备前端渲染和管理
         let backups = self.metadata.disabled_model_configs.clone();
         self.restore_disabled_models(&backups);
+
+        // 确保当前 primary 模型对应的 provider 在 OpenClaw 侧同样存在，不存在则作为自定义 Provider 动态注入（例如 n1n）
+        if let Some(ref primary) = self.config.agents.defaults.model.primary {
+            if let Some(pos) = primary.find('/') {
+                let primary_prov = &primary[..pos];
+                let primary_model = &primary[pos + 1..];
+                
+                if !self.config.models.providers.contains_key(primary_prov) {
+                    let mut prov_config = ProviderConfig::default();
+                    
+                    prov_config.models.push(ModelConfigObject {
+                        id: primary_model.to_string(),
+                        name: Some(primary_model.to_string()),
+                        context_window: None,
+                        max_tokens: None,
+                        extra: std::collections::HashMap::new(),
+                    });
+                    
+                    self.config.models.providers.insert(primary_prov.to_string(), prov_config);
+                }
+            }
+        }
 
         Ok(())
     }
 
     /// 写入配置文件与元数据
     pub fn save(&mut self) -> Result<(), String> {
+        // 同步把前端回传的 active_agent 和 custom_binary_path 保存到全局元数据中
+        self.global_metadata.active_agent = self.metadata.active_agent.clone();
+        self.global_metadata.custom_binary_path = self.metadata.custom_binary_path.clone();
+        self.save_global_metadata()?;
+        self.resolve_paths();
+
+        // 如果是 hermes，则处理并写回 hermes 配置
+        let active = self.global_metadata.active_agent.as_deref().unwrap_or("openclaw");
+        if active == "hermes" {
+            let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+            let hermes_dir = home.join(".hermes");
+            let hermes_config_path = hermes_dir.join("config.yaml");
+            let hermes_env_path = hermes_dir.join(".env");
+
+            // 1. 读取原有的 config.yaml，避免覆盖其他键值对
+            let mut hermes_yaml = HermesConfigYaml::default();
+            if hermes_config_path.exists() {
+                if let Ok(yaml_content) = fs::read_to_string(&hermes_config_path) {
+                    if let Ok(parsed) = serde_yaml::from_str::<HermesConfigYaml>(&yaml_content) {
+                        hermes_yaml = parsed;
+                    }
+                }
+            }
+
+            // 2. 从 self.config (OpenClawConfig 格式) 中更新 model
+            let mut model_conf = hermes_yaml.model.unwrap_or_default();
+            if let Some(ref primary) = self.config.agents.defaults.model.primary {
+                if let Some(pos) = primary.find('/') {
+                    let provider = primary[..pos].to_string();
+                    let model = primary[pos + 1..].to_string();
+                    model_conf.provider = Some(provider.clone());
+                    model_conf.default_model = Some(model);
+
+                    // 同步 base_url
+                    if let Some(prov_config) = self.config.models.providers.get(&provider) {
+                        model_conf.base_url = prov_config.base_url.clone();
+                    }
+                }
+            }
+            hermes_yaml.model = Some(model_conf);
+
+            // 3. 更新 .env
+            let mut envs = load_env_file(&hermes_env_path);
+            for (prov_id, prov_config) in &self.config.models.providers {
+                if let Some(ref api_key) = prov_config.api_key {
+                    let env_key = get_hermes_env_key(prov_id);
+                    envs.insert(env_key, api_key.clone());
+                }
+            }
+            save_env_file(&hermes_env_path, &envs)?;
+
+            // 4. 写回 config.yaml
+            let yaml_content = serde_yaml::to_string(&hermes_yaml)
+                .map_err(|e| format!("Failed to serialize config to YAML: {}", e))?;
+            
+            if let Some(parent) = hermes_config_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("Failed to create hermes dir: {}", e))?;
+            }
+            fs::write(&hermes_config_path, yaml_content)
+                .map_err(|e| format!("Failed to write config.yaml: {}", e))?;
+
+            // 5. 保存元数据
+            if let Some(parent) = self.meta_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("Failed to create metadata dir: {}", e))?;
+            }
+            let meta_json = serde_json::to_string_pretty(&self.metadata)
+                .map_err(|e| format!("Failed to serialize metadata: {}", e))?;
+            fs::write(&self.meta_path, meta_json)
+                .map_err(|e| format!("Failed to write metadata file: {}", e))?;
+
+            return Ok(());
+        }
+
         // 1. 序列化前，再次彻底清空非法的 "extra" 项以确保纯净
         self.clean_extra_fields();
 
@@ -327,6 +655,7 @@ impl ConfigManager {
         model_id: &str,
         api_key: Option<&str>,
         base_url: Option<&str>,
+        api: Option<&str>,
     ) -> Result<(), String> {
         // 确保 providers map 初始化
         let provider = self.config.models.providers.entry(provider_id.to_string())
@@ -337,6 +666,9 @@ impl ConfigManager {
         }
         if let Some(url) = base_url {
             provider.base_url = Some(url.to_string());
+        }
+        if let Some(api_val) = api {
+            provider.api = Some(api_val.to_string());
         }
 
         // 检查 models 列表中是否已存在此 ID，若无则追加
@@ -438,6 +770,106 @@ impl ConfigManager {
     }
 }
 
+fn load_env_file(path: &Path) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    if let Ok(content) = fs::read_to_string(path) {
+        for line in content.lines() {
+            let line = line.trim();
+            if line.starts_with('#') || line.is_empty() {
+                continue;
+            }
+            if let Some(pos) = line.find('=') {
+                let k = line[..pos].trim().to_string();
+                let mut v = line[pos + 1..].trim();
+                if (v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')) {
+                    if v.len() >= 2 {
+                        v = &v[1..v.len() - 1];
+                    }
+                }
+                map.insert(k, v.to_string());
+            }
+        }
+    }
+    map
+}
+
+fn save_env_file(path: &Path, envs: &std::collections::HashMap<String, String>) -> Result<(), String> {
+    let mut lines = Vec::new();
+    if path.exists() {
+        if let Ok(content) = fs::read_to_string(path) {
+            let mut updated_keys = std::collections::HashSet::new();
+            for line in content.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with('#') || trimmed.is_empty() {
+                    lines.push(line.to_string());
+                    continue;
+                }
+                if let Some(pos) = trimmed.find('=') {
+                    let k = trimmed[..pos].trim();
+                    if let Some(new_val) = envs.get(k) {
+                        lines.push(format!("{}={}", k, new_val));
+                        updated_keys.insert(k.to_string());
+                    } else {
+                        lines.push(line.to_string());
+                    }
+                } else {
+                    lines.push(line.to_string());
+                }
+            }
+            for (k, v) in envs {
+                if !updated_keys.contains(k) {
+                    lines.push(format!("{}={}", k, v));
+                }
+            }
+        }
+    } else {
+        for (k, v) in envs {
+            lines.push(format!("{}={}", k, v));
+        }
+    }
+
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(path, lines.join("\n") + "\n").map_err(|e| format!("Failed to write env file: {}", e))?;
+    Ok(())
+}
+
+fn get_hermes_env_key(provider_id: &str) -> String {
+    let provider_lower = provider_id.to_lowercase();
+    let suffix = match provider_lower.as_str() {
+        "huggingface" | "hf" => "TOKEN",
+        _ => "API_KEY",
+    };
+    let var_base = match provider_lower.as_str() {
+        "openai" | "openai-api" => "OPENAI",
+        "anthropic" | "claude" | "claude-code" => "ANTHROPIC",
+        "google" | "gemini" => "GEMINI",
+        "deepseek" => "DEEPSEEK",
+        "openrouter" => "OPENROUTER",
+        "minimax" => "MINIMAX",
+        "minimax-cn" => "MINIMAX_CN",
+        "nvidia" => "NVIDIA",
+        "xai" | "grok" => "XAI",
+        "alibaba" | "alibaba-coding-plan" => "DASHSCOPE",
+        "novita" => "NOVITA",
+        "zai" => "GLM",
+        "kimi-coding" => "KIMI",
+        "kimi-coding-cn" | "kimi-cn" | "moonshot-cn" => "KIMI_CN",
+        "arcee" | "arcee-ai" | "arceeai" => "ARCEEAI",
+        "gmi" | "gmi-cloud" | "gmicloud" => "GMI",
+        "kilocode" => "KILOCODE",
+        "xiaomi" | "mimo" | "xiaomi-mimo" => "XIAOMI",
+        "tencent-tokenhub" | "tencent" | "tokenhub" | "tencentmaas" => "TOKENHUB",
+        "opencode-zen" => "OPENCODE_ZEN",
+        "opencode-go" => "OPENCODE_GO",
+        "huggingface" | "hf" => "HF",
+        "stepfun" => "STEPFUN",
+        _ => return format!("{}_API_KEY", provider_id.to_uppercase()),
+    };
+    format!("{}_{}", var_base, suffix)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,7 +885,7 @@ mod tests {
     #[test]
     fn test_load_non_existent_config_uses_default() {
         let (_dir, config_path, meta_path) = setup_temp_paths();
-        let mut manager = ConfigManager::new(config_path, meta_path);
+        let mut manager = ConfigManager::new_test(config_path, meta_path);
         
         let res = manager.load();
         assert!(res.is_ok(), "Load on non-existent files should fall back to default successfully");
@@ -464,24 +896,27 @@ mod tests {
     #[test]
     fn test_crud_add_and_delete_model() {
         let (_dir, config_path, meta_path) = setup_temp_paths();
-        let mut manager = ConfigManager::new(config_path.clone(), meta_path.clone());
+        let mut manager = ConfigManager::new_test(config_path.clone(), meta_path.clone());
         
         manager.load().unwrap();
 
         // 1. 添加模型
-        manager.add_model("openai", "gpt-4o", Some("key-123"), Some("https://api.openai.com/v1")).unwrap();
+        manager.add_model("openai", "gpt-4o", Some("key-123"), Some("https://api.openai.com/v1"), Some("openai-completions")).unwrap();
         
         let provider = manager.config.models.providers.get("openai").expect("Provider should be added");
         assert_eq!(provider.api_key, Some("key-123".to_string()));
         assert_eq!(provider.base_url, Some("https://api.openai.com/v1".to_string()));
+        assert_eq!(provider.api, Some("openai-completions".to_string()));
         assert!(provider.models.iter().any(|m| m.id == "gpt-4o"));
 
         // 保存并重新加载
         manager.save().unwrap();
         
-        let mut manager2 = ConfigManager::new(config_path.clone(), meta_path.clone());
+        let mut manager2 = ConfigManager::new_test(config_path.clone(), meta_path.clone());
         manager2.load().unwrap();
         assert!(manager2.config.models.providers.contains_key("openai"));
+        let provider_reloaded = manager2.config.models.providers.get("openai").expect("Provider should remain");
+        assert_eq!(provider_reloaded.api, Some("openai-completions".to_string()));
 
         // 2. 删除模型
         manager2.delete_model("openai", "gpt-4o").unwrap();
@@ -493,10 +928,10 @@ mod tests {
     #[test]
     fn test_toggle_model_active_status() {
         let (_dir, config_path, meta_path) = setup_temp_paths();
-        let mut manager = ConfigManager::new(config_path, meta_path);
+        let mut manager = ConfigManager::new_test(config_path, meta_path);
         manager.load().unwrap();
 
-        manager.add_model("anthropic", "claude-3-5-sonnet", Some("anth-key"), None).unwrap();
+        manager.add_model("anthropic", "claude-3-5-sonnet", Some("anth-key"), None, None).unwrap();
         manager.set_default_model("anthropic/claude-3-5-sonnet").unwrap();
 
         assert_eq!(manager.config.agents.defaults.model.primary, Some("anthropic/claude-3-5-sonnet".to_string()));
@@ -515,12 +950,33 @@ mod tests {
     #[test]
     fn test_set_default_model() {
         let (_dir, config_path, meta_path) = setup_temp_paths();
-        let mut manager = ConfigManager::new(config_path, meta_path);
+        let mut manager = ConfigManager::new_test(config_path, meta_path);
         manager.load().unwrap();
 
-        manager.add_model("google", "gemini-1.5-pro", Some("gemini-key"), None).unwrap();
+        manager.add_model("google", "gemini-1.5-pro", Some("gemini-key"), None, None).unwrap();
         manager.set_default_model("google/gemini-1.5-pro").unwrap();
 
         assert_eq!(manager.config.agents.defaults.model.primary, Some("google/gemini-1.5-pro".to_string()));
+    }
+
+    #[test]
+    fn test_delete_model_persistence() {
+        let (_dir, config_path, meta_path) = setup_temp_paths();
+        let mut manager = ConfigManager::new_test(config_path.clone(), meta_path.clone());
+        manager.load().unwrap();
+        manager.add_model("openai", "gpt-4o", Some("key-123"), None, None).unwrap();
+        manager.save().unwrap();
+        
+        // 删除它
+        manager.delete_model("openai", "gpt-4o").unwrap();
+        manager.save().unwrap();
+        
+        // 重新加载并验证
+        let mut manager2 = ConfigManager::new_test(config_path, meta_path);
+        manager2.load().unwrap();
+        let provider = manager2.config.models.providers.get("openai");
+        if let Some(prov) = provider {
+            assert!(!prov.models.iter().any(|m| m.id == "gpt-4o"), "gpt-4o should be permanently removed from disk");
+        }
     }
 }

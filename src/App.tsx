@@ -80,8 +80,14 @@ interface ModelsConfig {
   providers: Record<string, ProviderConfig>;
 }
 
+interface GatewayConfig {
+  mode?: string;
+  port?: number;
+}
+
 interface OpenClawConfig {
   schema?: string;
+  gateway?: GatewayConfig;
   agents: AgentsConfig;
   models: ModelsConfig;
 }
@@ -89,6 +95,7 @@ interface OpenClawConfig {
 interface ManagerMetadata {
   disabled_models: string[];
   disabled_providers: string[];
+  active_agent?: string;
   custom_binary_path?: string;
 }
 
@@ -156,8 +163,8 @@ const translations = {
     testing: "测速中...",
     fail: "失败",
     test: "测试",
-    setDefault: "设为全局默认",
-    globalDefault: "全局默认主模型",
+    setDefault: "设为 Primary",
+    globalDefault: "Primary",
     customSubUrl: "订阅 URL",
     parseImport: "拉取并选择模型",
     gatewayRunning: "Gateway 运行中",
@@ -215,8 +222,8 @@ const translations = {
     testing: "Testing...",
     fail: "Fail",
     test: "Test",
-    setDefault: "Set Default",
-    globalDefault: "Global Default Model",
+    setDefault: "Set Primary",
+    globalDefault: "Primary",
     customSubUrl: "Subscription URL",
     parseImport: "Fetch & Select Models",
     gatewayRunning: "Gateway Running",
@@ -259,6 +266,7 @@ const translations = {
 function App() {
   // App Config & Meta State
   const [config, setConfig] = useState<OpenClawConfig>({
+    gateway: { mode: "local", port: 18789 },
     agents: { defaults: { model: { fallbacks: [] } } },
     models: { providers: {} }
   });
@@ -282,6 +290,16 @@ function App() {
   // Global Agent Navigation State (OpenClaw, Hermes, Pi)
   const [currentAgent, setCurrentAgent] = useState<"openclaw" | "hermes" | "pi">("openclaw");
 
+  const handleAgentSwitch = async (agent: "openclaw" | "hermes") => {
+    try {
+      await invoke("switch_agent_cmd", { agentType: agent });
+      setCurrentAgent(agent);
+      await loadConfig();
+    } catch (err) {
+      alert(`${lang === "zh" ? "切换 Agent 失败" : "Failed to switch Agent"}: ${err}`);
+    }
+  };
+
   // Scraper cache (Providers List)
   const [providersList, setProvidersList] = useState<ProviderInfo[]>([]);
 
@@ -291,6 +309,7 @@ function App() {
   // -------------------------------------------------------------
   // Unified "Add Model" Modal State
   // -------------------------------------------------------------
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{ providerId: string; modelId: string } | null>(null);
   const [isAddingModel, setIsAddingModel] = useState(false);
   const [modalTab, setModalTab] = useState<"library" | "custom">("library");
 
@@ -314,6 +333,7 @@ function App() {
   const [customProviderId, setCustomProviderId] = useState("");
   const [customApiKey, setCustomApiKey] = useState("");
   const [customBaseUrl, setCustomBaseUrl] = useState("");
+  const [customApiType, setCustomApiType] = useState("openai-completions");
   const [fetchedCustomModels, setFetchedCustomModels] = useState<string[]>([]);
   const [selectedCustomModels, setSelectedCustomModels] = useState<string[]>([]);
   const [isFetchingCustom, setIsFetchingCustom] = useState(false);
@@ -391,6 +411,13 @@ function App() {
       const [clawConfig, meta]: [OpenClawConfig, ManagerMetadata] = await invoke("get_config");
       setConfig(clawConfig);
       setMetadata(meta);
+
+      if (meta && meta.active_agent) {
+        const active = meta.active_agent.toLowerCase();
+        if (active === "hermes" || active === "openclaw") {
+          setCurrentAgent(active as "openclaw" | "hermes");
+        }
+      }
       
       let initialPath = "openclaw";
       if (meta && typeof meta === "object" && meta.custom_binary_path) {
@@ -684,13 +711,15 @@ function App() {
           providerId: customProviderId.trim(),
           modelId: m.trim(),
           apiKey: customApiKey.trim() || null,
-          baseUrl: customBaseUrl.trim() || null
+          baseUrl: customBaseUrl.trim() || null,
+          api: customApiType
         });
       }
       setIsAddingModel(false);
       setCustomProviderId("");
       setCustomApiKey("");
       setCustomBaseUrl("");
+      setCustomApiType("openai-completions");
       setFetchedCustomModels([]);
       setSelectedCustomModels([]);
       setExtraModelsText("");
@@ -907,28 +936,85 @@ function App() {
           <BrandLogo size={24} className="brand-icon text-indigo-400" />
           <h1 className="brand-title">Agent Model Manager</h1>
           <span className="brand-tag">v2.2.0</span>
-        </div>
 
-        {/* Global Agent Selector */}
-        <div className="agent-selector-row">
-          <button 
-            className={`agent-selector-btn ${currentAgent === "openclaw" ? "active" : ""}`}
-            onClick={() => setCurrentAgent("openclaw")}
-          >
-            <Layers size={13} /> OpenClaw
-          </button>
-          <button 
-            className={`agent-selector-btn ${currentAgent === "hermes" ? "active" : ""}`}
-            onClick={() => setCurrentAgent("hermes")}
-          >
-            Hermes <span className="dev-badge">{t.underDev}</span>
-          </button>
-          <button 
-            className={`agent-selector-btn ${currentAgent === "pi" ? "active" : ""}`}
-            onClick={() => setCurrentAgent("pi")}
-          >
-            Pi <span className="dev-badge">{t.underDev}</span>
-          </button>
+          {/* 精美的 Segmented Control Agent 切换器 */}
+          <div className="agent-segmented-control" style={{
+            display: "flex",
+            position: "relative",
+            background: theme === "dark" ? "rgba(255, 255, 255, 0.02)" : "rgba(0, 0, 0, 0.03)",
+            backdropFilter: "blur(12px)",
+            WebkitBackdropFilter: "blur(12px)",
+            border: "1px solid var(--border-glass)",
+            borderRadius: "10px",
+            padding: "2px",
+            marginLeft: "16px",
+            gap: "2px",
+            boxShadow: theme === "dark" 
+              ? "0 4px 15px rgba(0, 0, 0, 0.4), inset 0 1px 1px rgba(255, 255, 255, 0.05)"
+              : "0 4px 15px rgba(0, 0, 0, 0.05), inset 0 1px 1px rgba(255, 255, 255, 0.8)",
+            transition: "all 0.3s ease"
+          }}>
+            <button
+              onClick={() => handleAgentSwitch("openclaw")}
+              style={{
+                background: currentAgent === "openclaw" 
+                  ? (theme === "dark" ? "linear-gradient(135deg, rgba(139, 92, 246, 0.25) 0%, rgba(90, 24, 154, 0.3) 100%)" : "linear-gradient(135deg, rgba(139, 92, 246, 0.15) 0%, rgba(90, 24, 154, 0.1) 100%)")
+                  : "transparent",
+                border: currentAgent === "openclaw" 
+                  ? (theme === "dark" ? "1px solid rgba(139, 92, 246, 0.4)" : "1px solid rgba(139, 92, 246, 0.3)")
+                  : "1px solid transparent",
+                outline: "none",
+                borderRadius: "8px",
+                color: currentAgent === "openclaw" ? "var(--text-primary)" : "var(--text-secondary)",
+                fontFamily: "var(--font-sans)",
+                fontSize: "0.78rem",
+                fontWeight: 600,
+                padding: "6px 14px",
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                gap: "5px",
+                boxShadow: currentAgent === "openclaw"
+                  ? "0 2px 8px rgba(139, 92, 246, 0.15)"
+                  : "none",
+                textShadow: currentAgent === "openclaw" && theme === "dark" ? "0 0 8px rgba(139, 92, 246, 0.5)" : "none",
+                transition: "all 0.25s cubic-bezier(0.4, 0, 0.2, 1)"
+              }}
+            >
+              <Layers size={12} style={{ color: currentAgent === "openclaw" ? "var(--primary)" : "inherit" }} />
+              OpenClaw
+            </button>
+            <button
+              onClick={() => handleAgentSwitch("hermes")}
+              style={{
+                background: currentAgent === "hermes"
+                  ? (theme === "dark" ? "linear-gradient(135deg, rgba(6, 182, 212, 0.25) 0%, rgba(8, 145, 178, 0.3) 100%)" : "linear-gradient(135deg, rgba(6, 182, 212, 0.15) 0%, rgba(8, 145, 178, 0.1) 100%)")
+                  : "transparent",
+                border: currentAgent === "hermes"
+                  ? (theme === "dark" ? "1px solid rgba(6, 182, 212, 0.4)" : "1px solid rgba(6, 182, 212, 0.3)")
+                  : "1px solid transparent",
+                outline: "none",
+                borderRadius: "8px",
+                color: currentAgent === "hermes" ? "var(--text-primary)" : "var(--text-secondary)",
+                fontFamily: "var(--font-sans)",
+                fontSize: "0.78rem",
+                fontWeight: 600,
+                padding: "6px 14px",
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                gap: "5px",
+                boxShadow: currentAgent === "hermes"
+                  ? "0 2px 8px rgba(6, 182, 212, 0.15)"
+                  : "none",
+                textShadow: currentAgent === "hermes" && theme === "dark" ? "0 0 8px rgba(6, 182, 212, 0.5)" : "none",
+                transition: "all 0.25s cubic-bezier(0.4, 0, 0.2, 1)"
+              }}
+            >
+              <Activity size={12} style={{ color: currentAgent === "hermes" ? "var(--secondary)" : "inherit" }} />
+              Hermes
+            </button>
+          </div>
         </div>
         
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
@@ -955,7 +1041,7 @@ function App() {
       </header>
 
       {/* Main Workspace (Conditional render by active Global Agent) */}
-      {currentAgent !== "openclaw" ? (
+      {currentAgent === "pi" ? (
         <div className="glass-panel" style={{ flex: 1, justifyContent: "center" }}>
           <div className="under-development-box">
             <AlertTriangle size={52} color="var(--warning)" />
@@ -1141,13 +1227,13 @@ function App() {
 
                         {/* Group Body (Collapsible) */}
                         {!isCollapsed && (
-                          <div className="provider-group-body" style={{ padding: "0 10px 10px 10px" }}>
+          <div className="provider-group-body" style={{ padding: "0 10px 10px 10px" }}>
                             {groupedModels[providerId].map(({ modelId, enabled, key, contextWindow, maxTokens }) => {
                               const isDefault = config.agents.defaults.model.primary === key;
                               const latencyInfo = latencyMap[key];
 
                               return (
-                                <div className={`model-card ${enabled ? '' : 'disabled'}`} key={key}>
+                                <div className={`model-card ${enabled ? '' : 'disabled'} ${isDefault ? 'active-primary' : ''}`} key={key} style={isDefault ? { border: "1px solid rgba(245, 158, 11, 0.45)", boxShadow: "0 0 12px rgba(245, 158, 11, 0.15)" } : {}}>
                                   <div className="model-card-header">
                                     <div className="model-name-box">
                                       <span className="model-name">{modelId}</span>
@@ -1190,7 +1276,7 @@ function App() {
                                       <button 
                                         className="btn btn-danger btn-sm"
                                         style={{ padding: "6px" }}
-                                        onClick={() => handleDeleteModel(providerId, modelId)}
+                                        onClick={() => setDeleteConfirmTarget({ providerId, modelId })}
                                       >
                                         <Trash2 size={12} />
                                       </button>
@@ -1251,18 +1337,21 @@ function App() {
                                     </div>
                                   </div>
 
-                                  <div className="model-card-details">
+                                  <div className="model-card-details" style={{ marginTop: "4px" }}>
                                     {isDefault ? (
-                                      <span className="default-indicator">
-                                        <Star size={12} fill="var(--secondary)" /> {t.globalDefault}
+                                      <span className="default-indicator" style={{ display: "inline-flex", alignItems: "center", gap: "4px", color: "#f59e0b", fontWeight: "600", fontSize: "0.8rem" }}>
+                                        <Star size={12} fill="#f59e0b" style={{ color: "#f59e0b" }} /> {t.globalDefault}
                                       </span>
                                     ) : (
-                                      <span 
-                                        className="default-btn-hint"
-                                        onClick={() => handleSetDefault(key)}
-                                      >
-                                        {t.setDefault}
-                                      </span>
+                                      enabled && (
+                                        <span 
+                                          className="default-btn-hint"
+                                          onClick={() => handleSetDefault(key)}
+                                          style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", fontSize: "0.75rem", color: "var(--text-muted)" }}
+                                        >
+                                          {t.setDefault}
+                                        </span>
+                                      )
                                     )}
                                   </div>
                                 </div>
@@ -1495,6 +1584,29 @@ function App() {
                     value={customApiKey}
                     onChange={e => setCustomApiKey(e.target.value)}
                   />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">
+                    {lang === "zh" ? "API 协议类型 (api)" : "API Protocol Type (api)"}
+                  </label>
+                  <select 
+                    className="input-control"
+                    value={customApiType}
+                    onChange={e => setCustomApiType(e.target.value)}
+                    style={{
+                      background: "rgba(0,0,0,0.15)",
+                      border: "1px solid var(--border-glass)",
+                      borderRadius: "6px",
+                      color: "var(--text-primary)",
+                      padding: "8px 12px",
+                      outline: "none"
+                    }}
+                  >
+                    <option value="openai-completions" style={{ backgroundColor: "var(--bg-app)", color: "var(--text-primary)" }}>openai-completions</option>
+                    <option value="openai-responses" style={{ backgroundColor: "var(--bg-app)", color: "var(--text-primary)" }}>openai-responses</option>
+                    <option value="anthropic-messages" style={{ backgroundColor: "var(--bg-app)", color: "var(--text-primary)" }}>anthropic-messages</option>
+                  </select>
                 </div>
 
                 <div className="form-group">
@@ -1819,6 +1931,47 @@ function App() {
                 ) : (
                   lang === "zh" ? "立即升级" : "Update Now"
                 )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Premium Glassmorphic Delete Confirmation Modal */}
+      {deleteConfirmTarget && (
+        <div className="modal-overlay" style={{ backdropFilter: "blur(12px)", zIndex: 1100 }}>
+          <div className="modal-content" style={{ maxWidth: "420px", background: "rgba(15, 23, 42, 0.45)", border: "1px solid var(--border-glass)", boxShadow: "0 20px 40px rgba(0,0,0,0.5)" }}>
+            <div className="modal-header">
+              <h3 style={{ display: "flex", alignItems: "center", gap: "8px", color: "#f87171" }}>
+                <ShieldAlert size={20} />
+                {lang === "zh" ? "删除确认" : "Delete Confirmation"}
+              </h3>
+            </div>
+            <div className="modal-body" style={{ padding: "20px 24px" }}>
+              <p style={{ margin: 0, color: "var(--text-primary)", fontSize: "0.95rem", lineHeight: "1.6" }}>
+                {lang === "zh" 
+                  ? `确定要从配置中删除模型 ${deleteConfirmTarget.providerId}/${deleteConfirmTarget.modelId} 吗？`
+                  : `Are you sure you want to permanently delete the model ${deleteConfirmTarget.providerId}/${deleteConfirmTarget.modelId} from your configuration?`
+                }
+              </p>
+            </div>
+            <div className="modal-footer" style={{ borderTop: "1px solid rgba(255, 255, 255, 0.05)", padding: "12px 24px" }}>
+              <button 
+                type="button" 
+                className="btn btn-secondary" 
+                onClick={() => setDeleteConfirmTarget(null)}
+              >
+                {lang === "zh" ? "取消" : "Cancel"}
+              </button>
+              <button 
+                type="button" 
+                className="btn btn-danger" 
+                onClick={() => {
+                  handleDeleteModel(deleteConfirmTarget.providerId, deleteConfirmTarget.modelId);
+                  setDeleteConfirmTarget(null);
+                }}
+              >
+                {lang === "zh" ? "确定删除" : "Delete"}
               </button>
             </div>
           </div>
