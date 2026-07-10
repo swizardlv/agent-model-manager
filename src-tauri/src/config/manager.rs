@@ -143,6 +143,9 @@ impl ConfigManager {
         // 1. 序列化前，再次彻底清空非法的 "extra" 项以确保纯净
         self.clean_extra_fields();
 
+        // 强力设定模式为 replace，使得 OpenClaw 网关不会自动合并并暴露已被禁用的内置模型
+        self.config.models.mode = Some("replace".to_string());
+
         // 2. 临时备份并剥离被禁用的模型，使它们不在 openclaw.json 的 models 活跃列表里暴露
         let backups = self.backup_and_strip_disabled_models();
         self.metadata.disabled_model_configs = backups.clone();
