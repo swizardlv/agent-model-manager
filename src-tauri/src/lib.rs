@@ -16,6 +16,51 @@ use crate::lifecycle::ProcessManager;
 pub struct ConfigState(pub Mutex<ConfigManager>);
 pub struct ProcessState(pub Mutex<ProcessManager>);
 
+#[cfg(target_os = "macos")]
+fn fix_macos_env_path() {
+    if let Ok(current_path) = std::env::var("PATH") {
+        let mut paths: Vec<String> = current_path.split(':').map(|s| s.to_string()).collect();
+        let mut modified = false;
+
+        // 1. 追加 Homebrew 和常规全局路径
+        let common_dirs = vec!["/opt/homebrew/bin", "/usr/local/bin"];
+        for dir in common_dirs {
+            if !paths.contains(&dir.to_string()) && std::path::Path::new(dir).exists() {
+                paths.push(dir.to_string());
+                modified = true;
+            }
+        }
+
+        // 2. 动态搜寻并追加 NVM (Node Version Manager) 路径下的 bin 文件夹
+        if let Some(home) = dirs::home_dir() {
+            let nvm_node_dir = home.join(".nvm/versions/node");
+            if nvm_node_dir.exists() && nvm_node_dir.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(nvm_node_dir) {
+                    for entry in entries.filter_map(|e| e.ok()) {
+                        let path = entry.path();
+                        if path.is_dir() {
+                            let bin_dir = path.join("bin");
+                            if bin_dir.exists() && bin_dir.is_dir() {
+                                let bin_str = bin_dir.to_string_lossy().to_string();
+                                if !paths.contains(&bin_str) {
+                                    paths.push(bin_str);
+                                    modified = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if modified {
+            let new_path = paths.join(":");
+            std::env::set_var("PATH", &new_path);
+            println!("[INFO] macOS PATH adjusted with common/NVM paths: {}", new_path);
+        }
+    }
+}
+
 // 辅助函数：获取默认的路径
 fn get_paths() -> (PathBuf, PathBuf) {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -439,6 +484,9 @@ fn validate_binary_path_cmd(path: String) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    fix_macos_env_path();
+
     let (config_path, meta_path) = get_paths();
     let mut config_manager = ConfigManager::new(config_path, meta_path);
     
