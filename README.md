@@ -1,4 +1,8 @@
-# Agent Model Manager
+<p align="center">
+  <img src="assets/logo.svg" width="128" height="128" alt="Agent Model Manager Logo">
+</p>
+
+<h1 align="center">Agent Model Manager</h1>
 
 <p align="center">
   <strong>The Visual Control Console for Multi-Model Gateways & Agent Routers</strong>
@@ -12,36 +16,9 @@
 
 **Agent Model Manager** is a visual control panel designed to manage, test, and orchestrate LLM endpoints for agent routing gateways. Instead of struggling with cold configuration lines, it gives you a real-time command center to govern model availability, health checks, and fallback policies.
 
----
-
-## 🧭 Interface Overview (How it works)
-
-To give you an instant understanding of the application layout and features, here is the functional layout map of the control console:
-
-```text
-+--------------------------------------------------------------------------------+
-|  [Logo] Agent Model Manager v2.2.0                    [Start] [Stop] [Hot-Restart] |
-+--------------------------------------------------------------------------------+
-|  [Agent Frameworks:  ● OpenClaw  |  ○ Hermes  |  ○ Pi ]      Status: RUNNING    |
-+--------------------------------------------------------------------------------+
-|                                       |                                        |
-|  LEFT PANEL: ACTIVE MODELS CONTROL    |  RIGHT PANEL: ROUTING & DIAGNOSTICS    |
-|                                       |                                        |
-|  [+] Add Model (Official/Custom)      |  1. Routing Orchestration              |
-|  -----------------------------------  |     - Default Route Model: [Select ▼]  |
-|  ▼ Google Gemini (2 active)           |     - Fallback Chain:                  |
-|    [API Key: *******]  [Sync Pull]    |       [Model A] -> [Model B] -> [C]    |
-|    [x] gemini-2.5-pro    (Ctx/MaxTok) |                                        |
-|    [x] gemini-2.5-flash  (Ctx/MaxTok) |  2. Connection Diagnostics Hub         |
-|                                       |     - [Test Connection] (Zero-Token)   |
-|  ▼ MiniMax (All Disabled -> Off)      |     - gemini-2.5-pro   ........  85ms  |
-|    [ ] minimax-m2.7                   |     - minimax-m2.7     ........  Offline|
-|                                       |                                        |
-|  ▼ Custom Provider (http://v1/models) |  3. Real-time Gateway Log Terminal     |
-|    [x] deepseek-r1                    |     [gateway] Reloading configurations |
-|                                       |     [gateway] Route request to Gemini  |
-+--------------------------------------------------------------------------------+
-```
+<p align="center">
+  <img src="assets/screenshot.png" width="800" alt="Agent Model Manager Dashboard Screenshot" style="border-radius: 8px; box-shadow: 0 20px 50px rgba(0,0,0,0.35);">
+</p>
 
 ---
 
@@ -57,10 +34,10 @@ Here is how Agent Model Manager solves the critical headaches of managing LLMs f
   * When saved, the backend handles file rewriting safely, ensuring schemas are always valid and syntactically correct.
 
 ### 2. Zero-Token Latency Diagnostics
-* **The Value**: Verifying if an API key is active or testing backend response times shouldn't cost you model tokens or require coding test scripts.
+* **The Value**: Verifying if an API key is active or testing network round-trip delay shouldn't cost you model tokens or require coding test scripts.
 * **How it helps**: 
   * Click the **Test Connection** button on the **Right Panel**.
-  * The system fires ultra-lightweight probes to measure network round-trip latency (in milliseconds).
+  * The system fires ultra-lightweight probes to measure network response speed (in milliseconds).
   * Check the logs in the built-in terminal at the bottom to verify routing handshakes instantly.
 
 ### 3. Visual Failover & Fallback Orchestration

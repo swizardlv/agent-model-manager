@@ -1,4 +1,8 @@
-# Agent Model Manager
+<p align="center">
+  <img src="assets/logo.svg" width="128" height="128" alt="Agent Model Manager Logo">
+</p>
+
+<h1 align="center">Agent Model Manager</h1>
 
 <p align="center">
   <strong>面向多模型网关与 Agent 路由器的图形化控制台</strong>
@@ -12,36 +16,9 @@
 
 **Agent Model Manager** 是一款专为智能代理路由网关设计的可视化控制台。它摒弃了冰冷繁琐的配置文件编辑，为开发者提供了一个集模型状态管理、网络连通性探测、主备通道编排和网关进程日志于一体的实时指挥中心。
 
----
-
-## 🧭 控制台界面分区概览 (工作原理)
-
-为了让您能够瞬间掌握本软件的布局与核心功能，以下是控制台界面的分区功能地图：
-
-```text
-+--------------------------------------------------------------------------------+
-|  [Logo] Agent Model Manager v2.2.0                    [启动] [停止] [热重启]       |
-+--------------------------------------------------------------------------------+
-|  [Agent 框架切换:  ● OpenClaw  |  ○ Hermes  |  ○ Pi ]      状态: 运行中 (RUNNING)  |
-+--------------------------------------------------------------------------------+
-|                                       |                                        |
-|  左侧面板：活跃模型及参数控制             |  右侧面板：路由编排与连通性诊断中心        |
-|                                       |                                        |
-|  [+] 新增模型 (官方库导入/自定义订阅)    |  1. 路由编排与故障转移                 |
-|  -----------------------------------  |     - 默认路由模型: [下拉选择 ▼]       |
-|  ▼ Google Gemini (2个已启用)          |     - 备用降级链路 (Fallback Chain):   |
-|    [API 密钥: *******]  [同步拉取]    |       [模型 A] -> [模型 B] -> [C]      |
-|    [x] gemini-2.5-pro    (Ctx/MaxTok) |                                        |
-|    [x] gemini-2.5-flash  (Ctx/MaxTok) |  2. 连通性诊断中心                     |
-|                                       |     - [探测延迟] (零 Token 消耗测试)    |
-|  ▼ MiniMax (已全部禁用 -> 自动关闭插件)|     - gemini-2.5-pro   ........  85ms  |
-|    [ ] minimax-m2.7                   |     - minimax-m2.7     ........  离线   |
-|                                       |                                        |
-|  ▼ 自定义模型订阅 (http://v1/models)  |  3. 实时网关日志终端                   |
-|    [x] deepseek-r1                    |     [gateway] Reloading configurations |
-|                                       |     [gateway] Route request to Gemini  |
-+--------------------------------------------------------------------------------+
-```
+<p align="center">
+  <img src="assets/screenshot.png" width="800" alt="Agent Model Manager 界面截图" style="border-radius: 8px; box-shadow: 0 20px 50px rgba(0,0,0,0.35);">
+</p>
 
 ---
 
