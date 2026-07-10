@@ -84,5 +84,5 @@ Since this application is not signed with an official paid Apple Developer Certi
 To resolve this and run the application, open your terminal and run:
 
 ```bash
-sudo xattr -r -d com.apple.quarantine "/Applications/Agent\ Model\ Manager.app"
+sudo /usr/bin/xattr -r -d com.apple.quarantine "/Applications/Agent Model Manager.app"
 ```

@@ -84,5 +84,5 @@ npm run tauri dev
 若要解决此问题并正常运行应用，请打开终端执行以下命令（解除安全隔离）：
 
 ```bash
-sudo xattr -r -d com.apple.quarantine "/Applications/Agent\ Model\ Manager.app"
+sudo /usr/bin/xattr -r -d com.apple.quarantine "/Applications/Agent Model Manager.app"
 ```
