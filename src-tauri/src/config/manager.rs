@@ -29,6 +29,43 @@ impl ConfigManager {
         }
     }
 
+    /// 在保存前，备份并从 openclaw.json 的活跃列表中剥离被禁用的模型
+    fn backup_and_strip_disabled_models(&mut self) -> Vec<crate::config::schema::ModelConfigBackup> {
+        let mut backups = Vec::new();
+        let disabled_keys = self.metadata.disabled_models.clone();
+        
+        for key in disabled_keys {
+            if let Some(pos) = key.find('/') {
+                let provider_id = &key[..pos];
+                let model_id = &key[pos + 1..];
+                
+                if let Some(provider) = self.config.models.providers.get_mut(provider_id) {
+                    if let Some(model_pos) = provider.models.iter().position(|m| m.id == model_id) {
+                        let removed_model = provider.models.remove(model_pos);
+                        backups.push(crate::config::schema::ModelConfigBackup {
+                            provider_id: provider_id.to_string(),
+                            model: removed_model,
+                        });
+                    }
+                }
+            }
+        }
+        
+        backups
+    }
+
+    /// 将备份的禁用模型重新还原拼回到内存配置中，以供前端展示与后续管理
+    fn restore_disabled_models(&mut self, backups: &[crate::config::schema::ModelConfigBackup]) {
+        for backup in backups {
+            if let Some(provider) = self.config.models.providers.get_mut(&backup.provider_id) {
+                let exists = provider.models.iter().any(|m| m.id == backup.model.id);
+                if !exists {
+                    provider.models.push(backup.model.clone());
+                }
+            }
+        }
+    }
+
     /// 加载配置文件与元数据
     pub fn load(&mut self) -> Result<(), String> {
         // 1. 读取主配置文件
@@ -61,6 +98,10 @@ impl ConfigManager {
         // 4. 清理任何反序列化阶段由于错误被包含进来的 "extra" 非法属性项
         self.clean_extra_fields();
 
+        // 5. 将被禁用的模型配置从元数据备份中还原拼回到内存配置里，以备前端渲染和管理
+        let backups = self.metadata.disabled_model_configs.clone();
+        self.restore_disabled_models(&backups);
+
         Ok(())
     }
 
@@ -68,6 +109,10 @@ impl ConfigManager {
     pub fn save(&mut self) -> Result<(), String> {
         // 1. 序列化前，再次彻底清空非法的 "extra" 项以确保纯净
         self.clean_extra_fields();
+
+        // 2. 临时备份并剥离被禁用的模型，使它们不在 openclaw.json 的 models 活跃列表里暴露
+        let backups = self.backup_and_strip_disabled_models();
+        self.metadata.disabled_model_configs = backups.clone();
 
         // 创建配置文件父目录
         if let Some(parent) = self.config_path.parent() {
@@ -92,6 +137,9 @@ impl ConfigManager {
             .map_err(|e| format!("Failed to serialize metadata: {}", e))?;
         fs::write(&self.meta_path, meta_json)
             .map_err(|e| format!("Failed to write metadata file: {}", e))?;
+
+        // 5. 写入完毕，立即在内存中重新还原拼回这些禁用模型，保障 ConfigManager 的状态一致性
+        self.restore_disabled_models(&backups);
 
         Ok(())
     }

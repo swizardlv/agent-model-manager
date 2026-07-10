@@ -78,6 +78,13 @@ pub struct ProviderConfig {
     pub extra: HashMap<String, serde_json::Value>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct ModelConfigBackup {
+    #[serde(rename = "providerId")]
+    pub provider_id: String,
+    pub model: ModelConfigObject,
+}
+
 /// 侧载的配置管理元数据（避免污染 openclaw.json 的 schema）
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct ManagerMetadata {
@@ -92,4 +99,8 @@ pub struct ManagerMetadata {
     /// 用户指定的自定义 openclaw 二进制执行路径
     #[serde(default)]
     pub custom_binary_path: Option<String>,
+
+    /// 备份的被禁用模型配置
+    #[serde(default)]
+    pub disabled_model_configs: Vec<ModelConfigBackup>,
 }
