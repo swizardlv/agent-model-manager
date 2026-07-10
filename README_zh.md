@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" width="128" height="128" alt="Agent Model Manager Logo">
+</p>
+
 # OpenClaw Agent 代理模型管理器
 
 > [英文版 / English version](README.md)

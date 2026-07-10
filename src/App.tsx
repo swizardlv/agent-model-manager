@@ -8,8 +8,7 @@ import {
   Star, 
   Trash2, 
   Plus, 
-  Sparkles, 
-  Activity, 
+  Activity,  
   AlertTriangle,
   Settings,
   Sun,
@@ -23,6 +22,29 @@ import {
   Edit3
 } from "lucide-react";
 import "./App.css";
+
+const BrandLogo = ({ size = 24, className = "" }: { size?: number; className?: string }) => (
+  <svg 
+    viewBox="0 0 100 100" 
+    width={size} 
+    height={size} 
+    className={className}
+    style={{ fill: "currentColor", flexShrink: 0 }}
+  >
+    <g>
+      <path d="M 24 72 Q 42 66, 48 48 T 76 28" fill="none" stroke="currentColor" strokeWidth="5.5" strokeLinecap="round" />
+      <path d="M 24 72 Q 18 42, 38 34" fill="none" stroke="currentColor" strokeWidth="2.2" opacity="0.35" strokeLinecap="round" />
+      <path d="M 38 34 Q 48 48, 76 28" fill="none" stroke="currentColor" strokeWidth="2.2" opacity="0.35" strokeLinecap="round" />
+      
+      <circle cx="24" cy="72" r="11" fill="currentColor" />
+      <circle cx="48" cy="48" r="13" fill="currentColor" />
+      <circle cx="76" cy="28" r="9" fill="currentColor" />
+      
+      <circle cx="38" cy="34" r="5" fill="currentColor" opacity="0.5" />
+      <circle cx="64" cy="58" r="3.5" fill="currentColor" opacity="0.3" />
+    </g>
+  </svg>
+);
 
 // Rust 端接口对应的数据结构
 interface ModelConfigObject {
@@ -882,7 +904,7 @@ function App() {
       {/* Header section with Global Agent Select tabs */}
       <header className="app-header">
         <div className="brand-section">
-          <Sparkles className="brand-icon" size={24} />
+          <BrandLogo size={24} className="brand-icon text-indigo-400" />
           <h1 className="brand-title">Agent Model Manager</h1>
           <span className="brand-tag">v2.2</span>
         </div>
