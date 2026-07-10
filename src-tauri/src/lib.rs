@@ -33,12 +33,30 @@ fn get_config(state: State<'_, ConfigState>) -> Result<(OpenClawConfig, ManagerM
     Ok((manager.config.clone(), manager.metadata.clone()))
 }
 
-fn update_key_in_plugin_catalog(file_path: &Path, provider_id: &str, new_key: &str) -> Result<(), String> {
+fn update_plugin_catalog(
+    file_path: &Path,
+    provider_id: &str,
+    api_key: Option<&str>,
+    base_url: Option<&str>,
+    active_models: &[crate::config::schema::ModelConfigObject],
+) -> Result<(), String> {
     if file_path.exists() {
         if let Ok(content) = fs::read_to_string(file_path) {
             if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&content) {
                 if let Some(p) = val.get_mut("providers").and_then(|p| p.get_mut(provider_id)) {
-                    p["apiKey"] = serde_json::Value::String(new_key.to_string());
+                    // 1. 同步 api_key
+                    if let Some(key) = api_key {
+                        p["apiKey"] = serde_json::Value::String(key.to_string());
+                    }
+                    // 2. 同步 base_url
+                    if let Some(url) = base_url {
+                        p["baseUrl"] = serde_json::Value::String(url.to_string());
+                    }
+                    // 3. 同步 models 列表
+                    if let Ok(models_val) = serde_json::to_value(active_models) {
+                        p["models"] = models_val;
+                    }
+                    
                     if let Ok(new_content) = serde_json::to_string_pretty(&val) {
                         let _ = fs::write(file_path, new_content);
                     }
@@ -57,29 +75,49 @@ fn save_config(
 ) -> Result<(), String> {
     println!("[DEBUG] save_config Tauri command invoked");
     
-    // 同步把有 apiKey 的更改写到对应的插件 catalog.json 中去
+    // 同步把有 apiKey 及其活跃模型的更改写到对应的插件 catalog.json 中去
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     for (provider_id, provider_config) in &config.models.providers {
-        if let Some(ref api_key) = provider_config.api_key {
-            if !api_key.trim().is_empty() {
-                let provider_lower = provider_id.to_lowercase();
-                let folder_name = match provider_lower.as_str() {
-                    "minimax-cn" => "minimax",
-                    "gemini" => "google",
-                    _ => &provider_lower,
-                };
-                let plugin_catalog_path = home.join(".openclaw")
-                                              .join("agents")
-                                              .join("main")
-                                              .join("agent")
-                                              .join("plugins")
-                                              .join(folder_name)
-                                              .join("catalog.json");
+        let provider_lower = provider_id.to_lowercase();
+        let folder_name = match provider_lower.as_str() {
+            "minimax-cn" => "minimax",
+            "gemini" => "google",
+            _ => &provider_lower,
+        };
+        let plugin_catalog_path = home.join(".openclaw")
+                                      .join("agents")
+                                      .join("main")
+                                      .join("agent")
+                                      .join("plugins")
+                                      .join(folder_name)
+                                      .join("catalog.json");
+        
+        if plugin_catalog_path.exists() {
+            // 过滤此 provider 的活跃模型（未被禁用的模型）
+            let active_models: Vec<crate::config::schema::ModelConfigObject> = provider_config.models
+                .iter()
+                .filter(|m| {
+                    let key = format!("{}/{}", provider_id, m.id);
+                    !metadata.disabled_models.contains(&key)
+                })
+                .cloned()
+                .collect();
                 
-                let _ = update_key_in_plugin_catalog(&plugin_catalog_path, &provider_lower, api_key);
-                if provider_lower == "minimax-cn" {
-                    let _ = update_key_in_plugin_catalog(&plugin_catalog_path, "minimax", api_key);
-                }
+            let _ = update_plugin_catalog(
+                &plugin_catalog_path,
+                &provider_lower,
+                provider_config.api_key.as_deref(),
+                provider_config.base_url.as_deref(),
+                &active_models,
+            );
+            if provider_lower == "minimax-cn" {
+                let _ = update_plugin_catalog(
+                    &plugin_catalog_path,
+                    "minimax",
+                    provider_config.api_key.as_deref(),
+                    provider_config.base_url.as_deref(),
+                    &active_models,
+                );
             }
         }
     }
