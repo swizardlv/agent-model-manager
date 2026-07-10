@@ -34,6 +34,10 @@ jobs:
       - name: Install Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install macOS Rust Targets
+        if: matrix.platform == 'macos-latest'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+
       - name: Install Linux Dependencies (Ubuntu Only)
         if: matrix.platform == 'ubuntu-22.04'
         run: |
