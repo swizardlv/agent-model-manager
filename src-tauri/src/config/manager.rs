@@ -1,0 +1,302 @@
+use std::path::PathBuf;
+use std::fs;
+use crate::config::schema::{OpenClawConfig, ManagerMetadata, ProviderConfig, ModelConfigObject};
+
+pub struct ConfigManager {
+    config_path: PathBuf,
+    meta_path: PathBuf,
+    pub config: OpenClawConfig,
+    pub metadata: ManagerMetadata,
+}
+
+impl ConfigManager {
+    /// 构造一个新的配置管理器
+    pub fn new(config_path: PathBuf, meta_path: PathBuf) -> Self {
+        Self {
+            config_path,
+            meta_path,
+            config: OpenClawConfig::default(),
+            metadata: ManagerMetadata::default(),
+        }
+    }
+
+    /// 清理非法的 "extra" 键值对，避免污染序列化输出导致配置校验失败
+    fn clean_extra_fields(&mut self) {
+        for provider in self.config.models.providers.values_mut() {
+            for model in &mut provider.models {
+                model.extra.remove("extra");
+            }
+        }
+    }
+
+    /// 加载配置文件与元数据
+    pub fn load(&mut self) -> Result<(), String> {
+        // 1. 读取主配置文件
+        if self.config_path.exists() {
+            let content = fs::read_to_string(&self.config_path)
+                .map_err(|e| format!("Failed to read config file: {}", e))?;
+            
+            // 使用 json5 解析，兼容注释与尾部逗号
+            let config: OpenClawConfig = json5::from_str(&content)
+                .map_err(|e| format!("Failed to parse config file as JSON5: {}", e))?;
+            self.config = config;
+        } else {
+            self.config = OpenClawConfig::default();
+        }
+
+        // 2. 读取元数据文件
+        if self.meta_path.exists() {
+            let content = fs::read_to_string(&self.meta_path)
+                .map_err(|e| format!("Failed to read metadata file: {}", e))?;
+            let metadata: ManagerMetadata = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse metadata file: {}", e))?;
+            self.metadata = metadata;
+        } else {
+            self.metadata = ManagerMetadata::default();
+        }
+
+        // 3. 根据禁用元数据修剪配置中的活跃模型
+        self.apply_disabled_filter();
+
+        // 4. 清理任何反序列化阶段由于错误被包含进来的 "extra" 非法属性项
+        self.clean_extra_fields();
+
+        Ok(())
+    }
+
+    /// 写入配置文件与元数据
+    pub fn save(&mut self) -> Result<(), String> {
+        // 1. 序列化前，再次彻底清空非法的 "extra" 项以确保纯净
+        self.clean_extra_fields();
+
+        // 创建配置文件父目录
+        if let Some(parent) = self.config_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create config directory: {}", e))?;
+        }
+
+        // 创建元数据文件父目录
+        if let Some(parent) = self.meta_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create metadata directory: {}", e))?;
+        }
+
+        // 序列化主配置为美化的标准 JSON
+        let config_json = serde_json::to_string_pretty(&self.config)
+            .map_err(|e| format!("Failed to serialize config: {}", e))?;
+        fs::write(&self.config_path, config_json)
+            .map_err(|e| format!("Failed to write config file: {}", e))?;
+
+        // 序列化元数据为 JSON
+        let meta_json = serde_json::to_string_pretty(&self.metadata)
+            .map_err(|e| format!("Failed to serialize metadata: {}", e))?;
+        fs::write(&self.meta_path, meta_json)
+            .map_err(|e| format!("Failed to write metadata file: {}", e))?;
+
+        Ok(())
+    }
+
+    /// 添加模型
+    pub fn add_model(
+        &mut self,
+        provider_id: &str,
+        model_id: &str,
+        api_key: Option<&str>,
+        base_url: Option<&str>,
+    ) -> Result<(), String> {
+        // 确保 providers map 初始化
+        let provider = self.config.models.providers.entry(provider_id.to_string())
+            .or_insert_with(ProviderConfig::default);
+
+        if let Some(key) = api_key {
+            provider.api_key = Some(key.to_string());
+        }
+        if let Some(url) = base_url {
+            provider.base_url = Some(url.to_string());
+        }
+
+        // 检查 models 列表中是否已存在此 ID，若无则追加
+        let exists = provider.models.iter().any(|m| m.id == model_id);
+        if !exists {
+            provider.models.push(ModelConfigObject {
+                id: model_id.to_string(),
+                name: Some(model_id.to_string()),
+                context_window: None,
+                max_tokens: None,
+                extra: std::collections::HashMap::new(),
+            });
+        }
+
+        // 显式添加模型时，如果它处于禁用列表中，则将其重新启用
+        let model_key = format!("{}/{}", provider_id, model_id);
+        if let Some(pos) = self.metadata.disabled_models.iter().position(|x| x == &model_key) {
+            self.metadata.disabled_models.remove(pos);
+        }
+
+        Ok(())
+    }
+
+    /// 删除模型
+    pub fn delete_model(&mut self, provider_id: &str, model_id: &str) -> Result<(), String> {
+        let model_key = format!("{}/{}", provider_id, model_id);
+
+        // 1. 从 provider 中移除
+        if let Some(provider) = self.config.models.providers.get_mut(provider_id) {
+            if let Some(pos) = provider.models.iter().position(|x| x.id == model_id) {
+                provider.models.remove(pos);
+            }
+        }
+
+        // 2. 从默认主模型及备用模型中移除
+        if self.config.agents.defaults.model.primary.as_deref() == Some(&model_key) {
+            self.config.agents.defaults.model.primary = None;
+        }
+
+        let fallbacks = &mut self.config.agents.defaults.model.fallbacks;
+        if let Some(pos) = fallbacks.iter().position(|x| x == &model_key) {
+            fallbacks.remove(pos);
+        }
+
+        // 3. 从禁用列表中清理
+        if let Some(pos) = self.metadata.disabled_models.iter().position(|x| x == &model_key) {
+            self.metadata.disabled_models.remove(pos);
+        }
+
+        Ok(())
+    }
+
+    /// 切换模型启用/禁用状态
+    pub fn toggle_model(&mut self, provider_id: &str, model_id: &str, enabled: bool) -> Result<(), String> {
+        let model_key = format!("{}/{}", provider_id, model_id);
+
+        if enabled {
+            // 重新启用模型
+            if let Some(pos) = self.metadata.disabled_models.iter().position(|x| x == &model_key) {
+                self.metadata.disabled_models.remove(pos);
+            }
+        } else {
+            // 禁用模型
+            if !self.metadata.disabled_models.contains(&model_key) {
+                self.metadata.disabled_models.push(model_key);
+            }
+            // 既然被禁用了，要修剪其在配置中的活跃状态
+            self.apply_disabled_filter();
+        }
+
+        Ok(())
+    }
+
+    /// 设置默认主模型
+    pub fn set_default_model(&mut self, model_name: &str) -> Result<(), String> {
+        // 如果该模型已被禁用，设为默认时自动启用它
+        if let Some(pos) = self.metadata.disabled_models.iter().position(|x| x == model_name) {
+            self.metadata.disabled_models.remove(pos);
+        }
+
+        self.config.agents.defaults.model.primary = Some(model_name.to_string());
+        Ok(())
+    }
+
+    /// 根据元数据中的禁用列表，在内存配置中剥离禁用的活跃模型
+    fn apply_disabled_filter(&mut self) {
+        // 检查并清空已被禁用的 primary 模型
+        if let Some(ref primary) = self.config.agents.defaults.model.primary {
+            if self.metadata.disabled_models.contains(primary) {
+                self.config.agents.defaults.model.primary = None;
+            }
+        }
+
+        // 过滤被禁用的 fallback 模型
+        let disabled = &self.metadata.disabled_models;
+        self.config.agents.defaults.model.fallbacks.retain(|model| {
+            !disabled.contains(model)
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn setup_temp_paths() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempdir().unwrap();
+        let config_path = dir.path().join("openclaw.json");
+        let meta_path = dir.path().join("metadata.json");
+        (dir, config_path, meta_path)
+    }
+
+    #[test]
+    fn test_load_non_existent_config_uses_default() {
+        let (_dir, config_path, meta_path) = setup_temp_paths();
+        let mut manager = ConfigManager::new(config_path, meta_path);
+        
+        let res = manager.load();
+        assert!(res.is_ok(), "Load on non-existent files should fall back to default successfully");
+        assert_eq!(manager.config, OpenClawConfig::default());
+        assert_eq!(manager.metadata, ManagerMetadata::default());
+    }
+
+    #[test]
+    fn test_crud_add_and_delete_model() {
+        let (_dir, config_path, meta_path) = setup_temp_paths();
+        let mut manager = ConfigManager::new(config_path.clone(), meta_path.clone());
+        
+        manager.load().unwrap();
+
+        // 1. 添加模型
+        manager.add_model("openai", "gpt-4o", Some("key-123"), Some("https://api.openai.com/v1")).unwrap();
+        
+        let provider = manager.config.models.providers.get("openai").expect("Provider should be added");
+        assert_eq!(provider.api_key, Some("key-123".to_string()));
+        assert_eq!(provider.base_url, Some("https://api.openai.com/v1".to_string()));
+        assert!(provider.models.iter().any(|m| m.id == "gpt-4o"));
+
+        // 保存并重新加载
+        manager.save().unwrap();
+        
+        let mut manager2 = ConfigManager::new(config_path.clone(), meta_path.clone());
+        manager2.load().unwrap();
+        assert!(manager2.config.models.providers.contains_key("openai"));
+
+        // 2. 删除模型
+        manager2.delete_model("openai", "gpt-4o").unwrap();
+        let provider2 = manager2.config.models.providers.get("openai").expect("Provider should remain");
+        assert!(!provider2.models.iter().any(|m| m.id == "gpt-4o"), "Model should be removed");
+        assert_eq!(provider2.api_key, Some("key-123".to_string()));
+    }
+
+    #[test]
+    fn test_toggle_model_active_status() {
+        let (_dir, config_path, meta_path) = setup_temp_paths();
+        let mut manager = ConfigManager::new(config_path, meta_path);
+        manager.load().unwrap();
+
+        manager.add_model("anthropic", "claude-3-5-sonnet", Some("anth-key"), None).unwrap();
+        manager.set_default_model("anthropic/claude-3-5-sonnet").unwrap();
+
+        assert_eq!(manager.config.agents.defaults.model.primary, Some("anthropic/claude-3-5-sonnet".to_string()));
+
+        // 禁用该模型
+        manager.toggle_model("anthropic", "claude-3-5-sonnet", false).unwrap();
+
+        assert!(manager.metadata.disabled_models.contains(&"anthropic/claude-3-5-sonnet".to_string()));
+        assert_eq!(manager.config.agents.defaults.model.primary, None);
+
+        // 重新启用
+        manager.toggle_model("anthropic", "claude-3-5-sonnet", true).unwrap();
+        assert!(!manager.metadata.disabled_models.contains(&"anthropic/claude-3-5-sonnet".to_string()));
+    }
+
+    #[test]
+    fn test_set_default_model() {
+        let (_dir, config_path, meta_path) = setup_temp_paths();
+        let mut manager = ConfigManager::new(config_path, meta_path);
+        manager.load().unwrap();
+
+        manager.add_model("google", "gemini-1.5-pro", Some("gemini-key"), None).unwrap();
+        manager.set_default_model("google/gemini-1.5-pro").unwrap();
+
+        assert_eq!(manager.config.agents.defaults.model.primary, Some("google/gemini-1.5-pro".to_string()));
+    }
+}
