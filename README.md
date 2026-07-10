@@ -1,8 +1,4 @@
-<p align="center">
-  <img src="assets/logo.svg" width="128" height="128" alt="Agent Model Manager Logo">
-</p>
-
-<h1 align="center">Agent Model Manager</h1>
+# Agent Model Manager
 
 <p align="center">
   <strong>The Visual Control Console for Multi-Model Gateways & Agent Routers</strong>

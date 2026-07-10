@@ -1,8 +1,4 @@
-<p align="center">
-  <img src="assets/logo.svg" width="128" height="128" alt="Agent Model Manager Logo">
-</p>
-
-<h1 align="center">Agent Model Manager</h1>
+# Agent Model Manager
 
 <p align="center">
   <strong>面向多模型网关与 Agent 路由器的图形化控制台</strong>
