@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::fs;
 use crate::config::schema::{OpenClawConfig, ManagerMetadata, ProviderConfig, ModelConfigObject};
 
@@ -19,6 +19,40 @@ impl ConfigManager {
             metadata: ManagerMetadata::default(),
         }
     }
+}
+
+fn update_plugin_catalog(
+    file_path: &Path,
+    provider_id: &str,
+    api_key: Option<&str>,
+    base_url: Option<&str>,
+    active_models: &[crate::config::schema::ModelConfigObject],
+) -> Result<(), String> {
+    if file_path.exists() {
+        if let Ok(content) = fs::read_to_string(file_path) {
+            if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&content) {
+                if let Some(p) = val.get_mut("providers").and_then(|p| p.get_mut(provider_id)) {
+                    // 1. 同步 api_key
+                    if let Some(key) = api_key {
+                        p["apiKey"] = serde_json::Value::String(key.to_string());
+                    }
+                    // 2. 同步 base_url
+                    if let Some(url) = base_url {
+                        p["baseUrl"] = serde_json::Value::String(url.to_string());
+                    }
+                    // 3. 同步 models 列表
+                    if let Ok(models_val) = serde_json::to_value(active_models) {
+                        p["models"] = models_val;
+                    }
+                    
+                    if let Ok(new_content) = serde_json::to_string_pretty(&val) {
+                        let _ = fs::write(file_path, new_content);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn is_bundled_provider(provider_id: &str) -> bool {
@@ -163,6 +197,53 @@ impl ConfigManager {
         // 3. 剥离完模型后，对任何 models 列表变为空的 Provider 执行备份并物理剥离
         let provider_backups = self.backup_and_strip_empty_providers();
         self.metadata.disabled_provider_configs = provider_backups.clone();
+
+        // 4. 同步把有 apiKey 及其活跃模型的更改写到对应的插件 catalog.json 中去
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        for (provider_id, provider_config) in &self.config.models.providers {
+            let provider_lower = provider_id.to_lowercase();
+            let folder_name = match provider_lower.as_str() {
+                "minimax-cn" => "minimax",
+                "gemini" => "google",
+                _ => &provider_lower,
+            };
+            let plugin_catalog_path = home.join(".openclaw")
+                                          .join("agents")
+                                          .join("main")
+                                          .join("agent")
+                                          .join("plugins")
+                                          .join(folder_name)
+                                          .join("catalog.json");
+            
+            if plugin_catalog_path.exists() {
+                // 计算当前 Provider 仍然启用的模型（未在 disabled_models 里被禁用的模型）
+                let active_models: Vec<crate::config::schema::ModelConfigObject> = provider_config.models
+                    .iter()
+                    .filter(|m| {
+                        let key = format!("{}/{}", provider_id, m.id);
+                        !self.metadata.disabled_models.contains(&key)
+                    })
+                    .cloned()
+                    .collect();
+                
+                let _ = update_plugin_catalog(
+                    &plugin_catalog_path,
+                    &provider_lower,
+                    provider_config.api_key.as_deref(),
+                    provider_config.base_url.as_deref(),
+                    &active_models,
+                );
+                if provider_lower == "minimax-cn" {
+                    let _ = update_plugin_catalog(
+                        &plugin_catalog_path,
+                        "minimax",
+                        provider_config.api_key.as_deref(),
+                        provider_config.base_url.as_deref(),
+                        &active_models,
+                    );
+                }
+            }
+        }
 
         // 创建配置文件 parent 目录
         if let Some(parent) = self.config_path.parent() {
