@@ -19,7 +19,17 @@ impl ConfigManager {
             metadata: ManagerMetadata::default(),
         }
     }
+}
 
+fn is_bundled_provider(provider_id: &str) -> bool {
+    let lower = provider_id.to_lowercase();
+    matches!(
+        lower.as_str(),
+        "openai" | "anthropic" | "google" | "gemini" | "minimax" | "minimax-cn" | "deepseek" | "openrouter" | "groq" | "together" | "mistral" | "nvidia"
+    )
+}
+
+impl ConfigManager {
     /// 清理非法的 "extra" 键值对，避免污染序列化输出导致配置校验失败
     fn clean_extra_fields(&mut self) {
         for provider in self.config.models.providers.values_mut() {
@@ -66,13 +76,13 @@ impl ConfigManager {
         }
     }
 
-    /// 在保存前，备份并从 openclaw.json 中剥离没有活跃模型的空 Provider
+    /// 在保存前，备份并从 openclaw.json 中剥离没有活跃模型的空自定义 Provider (内置插件允许 models 为空，保留以防幽灵模型重现)
     fn backup_and_strip_empty_providers(&mut self) -> std::collections::HashMap<String, crate::config::schema::ProviderConfig> {
         let mut backups = std::collections::HashMap::new();
         let mut keys_to_remove = Vec::new();
         
         for (provider_id, provider) in &self.config.models.providers {
-            if provider.models.is_empty() {
+            if provider.models.is_empty() && !is_bundled_provider(provider_id) {
                 keys_to_remove.push(provider_id.clone());
             }
         }
