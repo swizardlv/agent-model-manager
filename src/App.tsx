@@ -682,19 +682,25 @@ function App() {
         }
       }
       
+      const existingModels = config.models?.providers?.[pullingProviderId]?.models || [];
+      const existingModelIds = existingModels.map((m: any) => typeof m === "string" ? m : m.id);
+      
       const list: string[] = await invoke("fetch_custom_endpoint_cmd", { 
         url: fetchUrl, 
         apiKey: pullingApiKey.trim() || null 
       });
       setFetchedPullModels(list);
-      setSelectedPullModels(list);
+      setSelectedPullModels(list.filter(m => existingModelIds.includes(m)));
     } catch (err) {
       console.error("Pull failed:", err);
       // 降级：如果拉取失败，尝试使用内置列表作为备选展示
       const builtin = providersList.find(p => p.id === pullingProviderId);
+      const existingModels = config.models?.providers?.[pullingProviderId]?.models || [];
+      const existingModelIds = existingModels.map((m: any) => typeof m === "string" ? m : m.id);
+      
       if (builtin && builtin.default_models.length > 0) {
         setFetchedPullModels(builtin.default_models);
-        setSelectedPullModels(builtin.default_models);
+        setSelectedPullModels(builtin.default_models.filter(m => existingModelIds.includes(m)));
       } else {
         alert(lang === "zh" ? `连接拉取失败: ${err}` : `Fetch failed: ${err}`);
       }
