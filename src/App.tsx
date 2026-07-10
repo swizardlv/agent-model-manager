@@ -906,7 +906,7 @@ function App() {
         <div className="brand-section">
           <BrandLogo size={24} className="brand-icon text-indigo-400" />
           <h1 className="brand-title">Agent Model Manager</h1>
-          <span className="brand-tag">v2.2</span>
+          <span className="brand-tag">v2.2.0</span>
         </div>
 
         {/* Global Agent Selector */}

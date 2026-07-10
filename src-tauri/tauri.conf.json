@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Agent Model Manager",
-  "version": "0.1.0",
-  "identifier": "com.swizard.tauri-app",
+  "version": "2.2.0",
+  "identifier": "com.swizard.agent-model-manager",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
