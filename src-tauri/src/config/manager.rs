@@ -55,6 +55,33 @@ fn update_plugin_catalog(
     Ok(())
 }
 
+fn set_plugin_enabled(
+    extra: &mut std::collections::HashMap<String, serde_json::Value>,
+    provider_id: &str,
+    enabled: bool,
+) {
+    let lower_prov = provider_id.to_lowercase();
+    let plugin_key = match lower_prov.as_str() {
+        "minimax-cn" => "minimax",
+        "gemini" => "google",
+        _ => &lower_prov,
+    };
+
+    if let Some(plugins_val) = extra.get_mut("plugins") {
+        if let Some(entries) = plugins_val.get_mut("entries") {
+            if let Some(plugin_obj) = entries.get_mut(plugin_key) {
+                if let Some(obj) = plugin_obj.as_object_mut() {
+                    obj.insert("enabled".to_string(), serde_json::Value::Bool(enabled));
+                }
+            } else if let Some(entries_obj) = entries.as_object_mut() {
+                let mut map = serde_json::Map::new();
+                map.insert("enabled".to_string(), serde_json::Value::Bool(enabled));
+                entries_obj.insert(plugin_key.to_string(), serde_json::Value::Object(map));
+            }
+        }
+    }
+}
+
 fn is_bundled_provider(provider_id: &str) -> bool {
     let lower = provider_id.to_lowercase();
     matches!(
@@ -189,6 +216,23 @@ impl ConfigManager {
 
         // 强力设定模式为 replace，使得 OpenClaw 网关不会自动合并并暴露已被禁用的内置模型
         self.config.models.mode = Some("replace".to_string());
+
+        // 动态根据其是否有活跃模型，启用或停用对应的官方插件，以防空 models 仍然暴露默认模型
+        let bundled_ids = vec![
+            "openai", "anthropic", "google", "gemini", "minimax", "minimax-cn", 
+            "deepseek", "openrouter", "groq", "together", "mistral", "nvidia"
+        ];
+        for provider_id in bundled_ids {
+            let has_active = if let Some(provider_config) = self.config.models.providers.get(provider_id) {
+                provider_config.models.iter().any(|m| {
+                    let key = format!("{}/{}", provider_id, m.id);
+                    !self.metadata.disabled_models.contains(&key)
+                })
+            } else {
+                false
+            };
+            set_plugin_enabled(&mut self.config.extra, provider_id, has_active);
+        }
 
         // 2. 临时备份并剥离被禁用的模型，使它们不在 openclaw.json 的 models 活跃列表里暴露
         let backups = self.backup_and_strip_disabled_models();
