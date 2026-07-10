@@ -76,3 +76,13 @@ npm run tauri dev
 * **macOS (Intel 芯片)**：原生 `.dmg` (x86_64 架构)
 * **Windows**：原生 `.msi` 安装包
 * **Linux**：`.deb` 及 `.AppImage` 生产包
+
+## ⚠️ macOS 安全提示（应用提示“已损坏，无法打开”）
+
+由于本应用没有使用苹果官方付费的开发者证书进行签名和公证，从浏览器下载安装后，macOS Gatekeeper 可能会拦截启动，并误报 **“应用已损坏，无法打开”**。
+
+若要解决此问题并正常运行应用，请打开终端执行以下命令（解除安全隔离）：
+
+```bash
+sudo xattr -r -d com.apple.quarantine "/Applications/Agent\ Model\ Manager.app"
+```

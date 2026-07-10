@@ -76,3 +76,13 @@ We utilize GitHub Actions to build separate, optimized native bundles for differ
 * **macOS (Intel)**: Native `.dmg` for x86_64 (`x86_64-apple-darwin`)
 * **Windows**: Native `.msi` (`x86_64-pc-windows-msvc`)
 * **Linux**: Native `.deb` and `.AppImage`
+
+## ⚠️ macOS Gatekeeper Warning (App "Damaged" Error)
+
+Since this application is not signed with an official paid Apple Developer Certificate, macOS Gatekeeper may block it upon first install, displaying an error stating that **"the app is damaged and cannot be opened"**.
+
+To resolve this and run the application, open your terminal and run:
+
+```bash
+sudo xattr -r -d com.apple.quarantine "/Applications/Agent\ Model\ Manager.app"
+```
