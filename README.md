@@ -5,7 +5,7 @@
 <h1 align="center">Agent Model Manager</h1>
 
 <p align="center">
-  <strong>The Ultimate Control Console for Multi-Model Gateways & Agent Routers</strong>
+  <strong>The Visual Control Console for Multi-Model Gateways & Agent Routers</strong>
 </p>
 
 <p align="center">
@@ -14,35 +14,70 @@
 
 ---
 
-**Agent Model Manager** is a visual orchestrator designed to streamline how you configure, test, and manage LLM endpoints for agent routing gateways. We bridge the gap between complex developer configurations and seamless multi-model execution, providing native support for OpenClaw and future extendability for Hermes and Pi.
-
-## 🚀 Resolving Your Agent Pain Points
-
-If you work with autonomous agents, you know how fragile the configuration layer can be. Agent Model Manager is built specifically to address these everyday developer pain points:
-
-* **Pain Point 1: Fragile Config Files & Syntax Headaches**
-  * *The Problem*: Modifying complex JSON or YAML gateway configurations manually is error-prone. A single missing comma can crash your gateway.
-  * *Our Solution*: A fully visual, sleek workspace. Edit APIs, customize base URLs, and toggle models with single clicks. Configurations are saved using clean metadata schemas, keeping raw configs tidy and valid.
-* **Pain Point 2: Blind API Testing & Wasted Tokens**
-  * *The Problem*: Verifying if an API key is valid or testing network latency usually requires running manual chat commands or script triggers, wasting tokens and time.
-  * *Our Solution*: A built-in, zero-token latency testing system. Measure connection speeds, verify endpoints, and get real-time health checks on your model pool without consuming model output quotas.
-* **Pain Point 3: Lack of Failover & High Availability**
-  * *The Problem*: When a primary model API fails during an autonomous run, the entire agent run crashes.
-  * *Our Solution*: Manage primary models and fallback queues visually. Set up backup paths so your gateway automatically redirects traffic to a healthy alternative if your primary endpoint goes down.
-* **Pain Point 4: Out-of-Sync Downstream Clients**
-  * *The Problem*: Modifying models in the gateway doesn't always reflect in client catalogs, leaving ghost models in downstream UI dropdowns.
-  * *Our Solution*: Automatic catalog cache synchronization. Whenever you edit, enable, or disable models, the manager updates the physical plugin catalog dynamically, preventing outdated mock data from polluting your workflow.
+**Agent Model Manager** is a visual control panel designed to manage, test, and orchestrate LLM endpoints for agent routing gateways. Instead of struggling with cold configuration lines, it gives you a real-time command center to govern model availability, health checks, and fallback policies.
 
 ---
 
-## 🎨 3D Interactive Showroom (Brand Identity)
+## 🧭 Interface Overview (How it works)
 
-Our new logo is inspired by **Cooperative Neurons** (Node Network), representing dynamic neural links, agent pipelines, and high-performance routing.
+To give you an instant understanding of the application layout and features, here is the functional layout map of the control console:
 
-To see our brand identity presentation, double-click and open the offline interactive showroom:
-👉 **[logo_showcase.html](file:///Users/swizard/.gemini/antigravity-cli/brain/fe9c6c3a-6b99-4591-9bad-821085bf923c/logo_showcase.html)**
+```text
++--------------------------------------------------------------------------------+
+|  [Logo] Agent Model Manager v2.2.0                    [Start] [Stop] [Hot-Restart] |
++--------------------------------------------------------------------------------+
+|  [Agent Frameworks:  ● OpenClaw  |  ○ Hermes  |  ○ Pi ]      Status: RUNNING    |
++--------------------------------------------------------------------------------+
+|                                       |                                        |
+|  LEFT PANEL: ACTIVE MODELS CONTROL    |  RIGHT PANEL: ROUTING & DIAGNOSTICS    |
+|                                       |                                        |
+|  [+] Add Model (Official/Custom)      |  1. Routing Orchestration              |
+|  -----------------------------------  |     - Default Route Model: [Select ▼]  |
+|  ▼ Google Gemini (2 active)           |     - Fallback Chain:                  |
+|    [API Key: *******]  [Sync Pull]    |       [Model A] -> [Model B] -> [C]    |
+|    [x] gemini-2.5-pro    (Ctx/MaxTok) |                                        |
+|    [x] gemini-2.5-flash  (Ctx/MaxTok) |  2. Connection Diagnostics Hub         |
+|                                       |     - [Test Connection] (Zero-Token)   |
+|  ▼ MiniMax (All Disabled -> Off)      |     - gemini-2.5-pro   ........  85ms  |
+|    [ ] minimax-m2.7                   |     - minimax-m2.7     ........  Offline|
+|                                       |                                        |
+|  ▼ Custom Provider (http://v1/models) |  3. Real-time Gateway Log Terminal     |
+|    [x] deepseek-r1                    |     [gateway] Reloading configurations |
+|                                       |     [gateway] Route request to Gemini  |
++--------------------------------------------------------------------------------+
+```
 
-This page renders 4 high-end background simulations using real-time CSS shaders and 3D parallax tilt effects (Frosted Titanium, Fluid Abyss purple-orange, LED Matrix retro-futurism, and Glassmorphism UI Container). Move your mouse over the cards to experience live lighting interactions.
+---
+
+## 🎯 Product Value & Real-world Scenarios
+
+Here is how Agent Model Manager solves the critical headaches of managing LLMs for agent workflows:
+
+### 1. Ditch Manual Configuration Errors
+* **The Value**: Hand-editing fragile YAML/JSON configuration files is slow and dangerous.
+* **How it helps**: 
+  * The **Left Panel** lists all providers in clean accordion groups.
+  * Update API keys, endpoints, or toggle model active states visually.
+  * When saved, the backend handles file rewriting safely, ensuring schemas are always valid and syntactically correct.
+
+### 2. Zero-Token Latency Diagnostics
+* **The Value**: Verifying if an API key is active or testing backend response times shouldn't cost you model tokens or require coding test scripts.
+* **How it helps**: 
+  * Click the **Test Connection** button on the **Right Panel**.
+  * The system fires ultra-lightweight probes to measure network round-trip latency (in milliseconds).
+  * Check the logs in the built-in terminal at the bottom to verify routing handshakes instantly.
+
+### 3. Visual Failover & Fallback Orchestration
+* **The Value**: When a primary LLM (e.g., GPT-4) hits rate limits or goes offline, your autonomous agent workflow crashes.
+* **How it helps**: 
+  * Select your **Default Route Model** in the visual dropdown.
+  * Order your **Fallback Chain** horizontally. If the default model fails, the gateway immediately redirects requests to backup endpoints without interrupting the agent.
+
+### 4. Perfect Downstream Clean-up (No residue)
+* **The Value**: Disabling a provider in configs often leaves "ghost models" in downstream client dropdown menus due to cache fallbacks.
+* **How it helps**:
+  * If you disable all models under a provider (like `minimax`), the manager dynamically sets the physical plugin enabled state in `openclaw.json` to `false` and flushes the catalog cache. 
+  * Downstream clients read a clean environment with zero residual inactive models.
 
 ---
 
