@@ -1,6 +1,7 @@
 pub mod config;
 pub mod scraper;
 pub mod lifecycle;
+pub mod updater;
 
 use std::path::{Path, PathBuf};
 use std::fs;
@@ -470,7 +471,9 @@ pub fn run() {
             check_process_running_cmd,
             get_gateway_logs,
             validate_binary_path_cmd,
-            get_provider_default_key_cmd
+            get_provider_default_key_cmd,
+            updater::check_for_update_cmd,
+            updater::install_update_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

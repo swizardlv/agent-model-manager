@@ -296,11 +296,18 @@ function App() {
   const [selectedCustomModels, setSelectedCustomModels] = useState<string[]>([]);
   const [isFetchingCustom, setIsFetchingCustom] = useState(false);
 
+  // Updater States
+  const [updateInfo, setUpdateInfo] = useState<any>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+
   // Scroll Ref for terminal logs
   const terminalEndRef = useRef<HTMLDivElement>(null);
 
   // Load configuration, scraper info and settings on start
   useEffect(() => {
+    handleCheckUpdate(true);
     loadConfig();
     fetchProviders();
     checkProcessStatus();
@@ -431,6 +438,36 @@ function App() {
     const nextLang = lang === "zh" ? "en" : "zh";
     setLang(nextLang);
     localStorage.setItem("lang", nextLang);
+  };
+
+  const handleCheckUpdate = async (silent = false) => {
+    setCheckingUpdate(true);
+    try {
+      const info: any = await invoke("check_for_update_cmd");
+      setUpdateInfo(info);
+      if (info.has_update) {
+        setShowUpdateModal(true);
+      } else if (!silent) {
+        alert(lang === "zh" ? "当前已是最新版本！" : "You are already on the latest version!");
+      }
+    } catch (err) {
+      if (!silent) {
+        alert(`${lang === "zh" ? "检测更新失败" : "Failed to check update"}: ${err}`);
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!updateInfo || !updateInfo.download_url) return;
+    setInstallingUpdate(true);
+    try {
+      await invoke("install_update_cmd", { downloadUrl: updateInfo.download_url });
+    } catch (err) {
+      alert(`${lang === "zh" ? "升级失败" : "Update failed"}: ${err}`);
+      setInstallingUpdate(false);
+    }
   };
 
   // Daemon Process Control
@@ -873,6 +910,17 @@ function App() {
         </div>
         
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+          <button 
+            className="btn btn-secondary btn-sm" 
+            onClick={() => handleCheckUpdate(false)} 
+            disabled={checkingUpdate}
+            style={{ padding: "6px 8px" }}
+            title={lang === "zh" ? "检测更新" : "Check for updates"}
+          >
+            <RefreshCw size={14} className={checkingUpdate ? "spinner" : ""} />
+            <span style={{ marginLeft: "4px" }}>{lang === "zh" ? "检测更新" : "Updates"}</span>
+          </button>
+
           <button className="btn btn-secondary btn-sm" onClick={toggleLang} style={{ padding: "6px 8px" }}>
             <Globe2 size={14} />
             <span style={{ marginLeft: "4px" }}>{lang === "zh" ? "EN" : "中"}</span>
@@ -1686,6 +1734,71 @@ function App() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* 升级提示弹窗 */}
+      {showUpdateModal && updateInfo && (
+        <div className="modal-overlay">
+          <div className="modal-content" style={{ maxWidth: "500px" }}>
+            <div className="modal-header">
+              <h3>{lang === "zh" ? "发现新版本" : "New Version Available"}</h3>
+              <span className="modal-close" onClick={() => setShowUpdateModal(false)}>✕</span>
+            </div>
+            <div className="modal-body">
+              <div style={{ marginBottom: "16px" }}>
+                <p><strong>{lang === "zh" ? "当前版本" : "Current Version"}:</strong> v{updateInfo.current_version}</p>
+                <p><strong>{lang === "zh" ? "最新版本" : "Latest Version"}:</strong> <span style={{ color: "#38bdf8" }}>v{updateInfo.latest_version}</span></p>
+              </div>
+              
+              {updateInfo.body && (
+                <div style={{ marginBottom: "16px" }}>
+                  <label>{lang === "zh" ? "更新日志" : "Changelog"}</label>
+                  <pre style={{ 
+                    background: "#0f172a", 
+                    padding: "12px", 
+                    borderRadius: "6px", 
+                    maxHeight: "180px", 
+                    overflowY: "auto", 
+                    whiteSpace: "pre-wrap", 
+                    fontSize: "0.85rem",
+                    border: "1px solid #1e293b",
+                    color: "#cbd5e1"
+                  }}>
+                    {updateInfo.body}
+                  </pre>
+                </div>
+              )}
+              
+              {installingUpdate && (
+                <p style={{ color: "#e2e8f0", fontSize: "0.9rem" }}>
+                  ⏳ {lang === "zh" ? "正在下载并准备就地安装升级，应用即将自动重启..." : "Downloading and preparing installation, app will restart shortly..."}
+                </p>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button 
+                type="button" 
+                className="btn btn-secondary" 
+                onClick={() => setShowUpdateModal(false)}
+                disabled={installingUpdate}
+              >
+                {t.cancel}
+              </button>
+              <button 
+                type="button" 
+                className="btn btn-primary" 
+                onClick={handleInstallUpdate}
+                disabled={installingUpdate || !updateInfo.download_url}
+              >
+                {installingUpdate ? (
+                  lang === "zh" ? "正在升级..." : "Updating..."
+                ) : (
+                  lang === "zh" ? "立即升级" : "Update Now"
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}
