@@ -103,4 +103,8 @@ pub struct ManagerMetadata {
     /// 备份的被禁用模型配置
     #[serde(default)]
     pub disabled_model_configs: Vec<ModelConfigBackup>,
+
+    /// 备份的被禁用 Provider 自身配置
+    #[serde(default)]
+    pub disabled_provider_configs: std::collections::HashMap<String, ProviderConfig>,
 }

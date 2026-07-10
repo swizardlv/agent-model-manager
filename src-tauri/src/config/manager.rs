@@ -66,6 +66,35 @@ impl ConfigManager {
         }
     }
 
+    /// 在保存前，备份并从 openclaw.json 中剥离没有活跃模型的空 Provider
+    fn backup_and_strip_empty_providers(&mut self) -> std::collections::HashMap<String, crate::config::schema::ProviderConfig> {
+        let mut backups = std::collections::HashMap::new();
+        let mut keys_to_remove = Vec::new();
+        
+        for (provider_id, provider) in &self.config.models.providers {
+            if provider.models.is_empty() {
+                keys_to_remove.push(provider_id.clone());
+            }
+        }
+        
+        for key in keys_to_remove {
+            if let Some(removed_provider) = self.config.models.providers.remove(&key) {
+                backups.insert(key, removed_provider);
+            }
+        }
+        
+        backups
+    }
+
+    /// 将备份的空 Provider 重新还原拼回到内存配置中，保障内存数据与前端交互一致
+    fn restore_empty_providers(&mut self, backups: &std::collections::HashMap<String, crate::config::schema::ProviderConfig>) {
+        for (provider_id, provider) in backups {
+            if !self.config.models.providers.contains_key(provider_id) {
+                self.config.models.providers.insert(provider_id.clone(), provider.clone());
+            }
+        }
+    }
+
     /// 加载配置文件与元数据
     pub fn load(&mut self) -> Result<(), String> {
         // 1. 读取主配置文件
@@ -98,7 +127,11 @@ impl ConfigManager {
         // 4. 清理任何反序列化阶段由于错误被包含进来的 "extra" 非法属性项
         self.clean_extra_fields();
 
-        // 5. 将被禁用的模型配置从元数据备份中还原拼回到内存配置里，以备前端渲染和管理
+        // 5. 将被禁用的空 Provider 配置从元数据备份中还原拼回到内存中
+        let provider_backups = self.metadata.disabled_provider_configs.clone();
+        self.restore_empty_providers(&provider_backups);
+
+        // 6. 将被禁用的模型配置从元数据备份中还原拼回到内存配置里，以备前端渲染和管理
         let backups = self.metadata.disabled_model_configs.clone();
         self.restore_disabled_models(&backups);
 
@@ -114,13 +147,17 @@ impl ConfigManager {
         let backups = self.backup_and_strip_disabled_models();
         self.metadata.disabled_model_configs = backups.clone();
 
-        // 创建配置文件父目录
+        // 3. 剥离完模型后，对任何 models 列表变为空的 Provider 执行备份并物理剥离
+        let provider_backups = self.backup_and_strip_empty_providers();
+        self.metadata.disabled_provider_configs = provider_backups.clone();
+
+        // 创建配置文件 parent 目录
         if let Some(parent) = self.config_path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create config directory: {}", e))?;
         }
 
-        // 创建元数据文件父目录
+        // 创建元数据文件 parent 目录
         if let Some(parent) = self.meta_path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create metadata directory: {}", e))?;
@@ -138,7 +175,8 @@ impl ConfigManager {
         fs::write(&self.meta_path, meta_json)
             .map_err(|e| format!("Failed to write metadata file: {}", e))?;
 
-        // 5. 写入完毕，立即在内存中重新还原拼回这些禁用模型，保障 ConfigManager 的状态一致性
+        // 5. 写入完毕，立即在内存中重新还原拼回这些禁用 Provider 及其模型，保障 ConfigManager 的状态一致性
+        self.restore_empty_providers(&provider_backups);
         self.restore_disabled_models(&backups);
 
         Ok(())
