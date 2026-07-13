@@ -320,6 +320,7 @@ function App() {
   const [libApiKey, setLibApiKey] = useState("");
   const [fetchedLibModels, setFetchedLibModels] = useState<string[]>([]);
   const [selectedLibModels, setSelectedLibModels] = useState<string[]>([]);
+  const [isFetchingLib, setIsFetchingLib] = useState(false);
   const [extraModelsText, setExtraModelsText] = useState("");
 
   // 快捷拉取/同步已有 Provider 模型的状态
@@ -634,9 +635,53 @@ function App() {
     setSelectedLibProvider(prov);
     setExtraModelsText("");
     setFilterQuery("");
-    const models = prov.default_models || [];
-    setFetchedLibModels(models);
-    setSelectedLibModels(models);
+    // 清空模型列表，等用户填完 API Key 后手动拉取
+    setFetchedLibModels([]);
+    setSelectedLibModels([]);
+  };
+
+  const handleFetchLibModelsList = async () => {
+    if (!selectedLibProvider) return;
+    if (!libApiKey.trim()) {
+      alert(lang === "zh" ? "请先输入 API Key" : "Please enter API Key first");
+      return;
+    }
+    setIsFetchingLib(true);
+    try {
+      const providerId = String(selectedLibProvider.id);
+      // 优先用官方 base URL，如果没有则提示用户
+      let baseUrl = OFFICIAL_BASE_URLS[providerId];
+      if (!baseUrl) {
+        baseUrl = config.models.providers[providerId]?.baseUrl || "";
+      }
+      if (!baseUrl) {
+        alert(lang === "zh" ? "该 Provider 没有内置 API 地址，请使用『自定义 Endpoint』 Tab" : "No base URL for this provider. Use the Custom Endpoint tab.");
+        return;
+      }
+      // 自动拼接 /models
+      const cleanUrl = baseUrl.replace(/\/$/, "");
+      const fetchUrl = cleanUrl.endsWith("/models") ? cleanUrl : `${cleanUrl}/models`;
+      const list: string[] = await invoke("fetch_custom_endpoint_cmd", {
+        url: fetchUrl,
+        apiKey: libApiKey.trim()
+      });
+      setFetchedLibModels(list);
+      setSelectedLibModels(list);
+    } catch (err) {
+      // 拉取失败时降级展示内置默认模型列表
+      const fallback = (selectedLibProvider?.default_models || []) as string[];
+      if (fallback.length > 0) {
+        setFetchedLibModels(fallback);
+        setSelectedLibModels(fallback);
+        alert(lang === "zh"
+          ? `实时拉取失败，已展示内置默认模型列表。错误: ${err}`
+          : `Fetch failed, showing built-in default models. Error: ${err}`);
+      } else {
+        alert(`${lang === "zh" ? "拉取失败: " : "Fetch failed: "}${err}`);
+      }
+    } finally {
+      setIsFetchingLib(false);
+    }
   };
 
   const handleLibImportSubmit = async (e: React.FormEvent) => {
@@ -1476,14 +1521,25 @@ function App() {
 
                 <div className="form-group">
                   <label className="form-label">{t.apiKeyReq}</label>
-                  <input 
-                    type="password" 
-                    required
-                    className="input-control" 
-                    placeholder="API Key"
-                    value={libApiKey}
-                    onChange={e => setLibApiKey(e.target.value)}
-                  />
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <input
+                      type="password"
+                      required
+                      className="input-control"
+                      style={{ flex: 1 }}
+                      placeholder="API Key"
+                      value={libApiKey}
+                      onChange={e => setLibApiKey(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleFetchLibModelsList}
+                      disabled={isFetchingLib || !selectedLibProvider}
+                    >
+                      {isFetchingLib ? <RefreshCw size={12} className="spinner" /> : t.fetchModelsBtn}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="form-group">
