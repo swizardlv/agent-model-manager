@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import { 
   Play, 
   Square, 
@@ -286,6 +287,7 @@ function App() {
   
   // Theme & Language State
   const [theme, setTheme] = useState<"light" | "dark">("dark");
+  const [appVersion, setAppVersion] = useState("");
   const [lang, setLang] = useState<"zh" | "en">("zh");
   const t = translations[lang];
 
@@ -356,6 +358,8 @@ function App() {
     loadConfig();
     fetchProviders();
     checkProcessStatus();
+    // 从 tauri.conf.json 动态读取版本号，tauri.conf.json 是唯一来源
+    getVersion().then(v => setAppVersion(v)).catch(() => setAppVersion("2.3.0"));
 
     // Check system stored preferences
     const savedTheme = localStorage.getItem("theme") as "light" | "dark" | null;
@@ -991,7 +995,7 @@ function App() {
         <div className="brand-section">
           <BrandLogo size={24} className="brand-icon text-indigo-400" />
           <h1 className="brand-title">Agent Model Manager</h1>
-          <span className="brand-tag">v2.3.0</span>
+          <span className="brand-tag">{appVersion ? `v${appVersion}` : "v2.3.0"}</span>
 
           {/* 精美的 Segmented Control Agent 切换器 */}
           <div className="agent-segmented-control" style={{
