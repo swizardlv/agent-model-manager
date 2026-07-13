@@ -308,6 +308,12 @@ impl ConfigManager {
                 // 转换内置模型为 ModelConfigObject
                 let mut models = Vec::new();
                 for m_id in &prov_info.default_models {
+                    let model_key = format!("{}/{}", prov_id, m_id);
+                    // 核心：若属于已被禁用的模型（包括已被删除的模型），则在内存里直接剥离它
+                    if self.metadata.disabled_models.contains(&model_key) 
+                        && !self.metadata.disabled_model_configs.iter().any(|b| format!("{}/{}", b.provider_id, b.model.id) == model_key) {
+                        continue;
+                    }
                     models.push(ModelConfigObject {
                         id: m_id.clone(),
                         name: Some(m_id.clone()),
@@ -409,6 +415,15 @@ impl ConfigManager {
             }
 
             self.config = claw_config;
+
+            // 同样为 Hermes 运行已被禁用模型的修剪与过滤，以支持内置模型的删除与启用控制
+            self.apply_disabled_filter();
+            self.clean_extra_fields();
+            let provider_backups = self.metadata.disabled_provider_configs.clone();
+            self.restore_empty_providers(&provider_backups);
+            let backups = self.metadata.disabled_model_configs.clone();
+            self.restore_disabled_models(&backups);
+
             return Ok(());
         }
 
@@ -713,9 +728,9 @@ impl ConfigManager {
             fallbacks.remove(pos);
         }
 
-        // 3. 从禁用列表中清理
-        if let Some(pos) = self.metadata.disabled_models.iter().position(|x| x == &model_key) {
-            self.metadata.disabled_models.remove(pos);
+        // 3. 标记为已被禁用（供内置模型删除过滤使用）
+        if !self.metadata.disabled_models.contains(&model_key) {
+            self.metadata.disabled_models.push(model_key.clone());
         }
 
         Ok(())
