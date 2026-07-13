@@ -14,7 +14,10 @@ use crate::scraper::{ScraperManager, ProviderInfo};
 use crate::lifecycle::ProcessManager;
 
 pub struct ConfigState(pub Mutex<ConfigManager>);
-pub struct ProcessState(pub Mutex<ProcessManager>);
+pub struct ProcessState {
+    pub openclaw: Mutex<ProcessManager>,
+    pub hermes: Mutex<ProcessManager>,
+}
 
 #[cfg(target_os = "macos")]
 fn fix_macos_env_path() {
@@ -61,13 +64,27 @@ fn fix_macos_env_path() {
     }
 }
 
-// 辅助函数：获取默认的路径
-fn get_paths() -> (PathBuf, PathBuf) {
+// 辅助函数：获取全局元数据路径
+fn get_global_meta_path() -> PathBuf {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    let dir = home.join(".openclaw");
-    let config_path = dir.join("openclaw.json");
-    let meta_path = dir.join("model_manager_metadata.json");
-    (config_path, meta_path)
+    home.join(".openclaw").join("active_agent.json")
+}
+
+fn get_active_pm<'a>(
+    state: &'a ConfigState,
+    process_state: &'a ProcessState,
+) -> Result<std::sync::MutexGuard<'a, ProcessManager>, String> {
+    let active_agent = if let Ok(manager) = state.0.lock() {
+        manager.metadata.active_agent.clone().unwrap_or_else(|| "openclaw".to_string())
+    } else {
+        "openclaw".to_string()
+    };
+
+    if active_agent == "hermes" {
+        process_state.hermes.lock().map_err(|e| e.to_string())
+    } else {
+        process_state.openclaw.lock().map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
@@ -75,7 +92,7 @@ fn get_config(state: State<'_, ConfigState>) -> Result<(OpenClawConfig, ManagerM
     println!("[DEBUG] get_config Tauri command invoked");
     let mut manager = state.0.lock().map_err(|e| e.to_string())?;
     manager.load()?;
-    println!("[DEBUG] get_config loaded config successfully");
+    println!("[DEBUG] get_config loaded config successfully. active_agent: {:?}, config_path: {:?}", manager.global_metadata.active_agent, manager.config_path);
     Ok((manager.config.clone(), manager.metadata.clone()))
 }
 
@@ -101,6 +118,7 @@ fn add_model_cmd(
     model_id: String,
     api_key: Option<String>,
     base_url: Option<String>,
+    api: Option<String>,
 ) -> Result<(), String> {
     let mut manager = state.0.lock().map_err(|e| e.to_string())?;
     let _ = manager.load();
@@ -109,6 +127,7 @@ fn add_model_cmd(
         &model_id,
         api_key.as_deref(),
         base_url.as_deref(),
+        api.as_deref(),
     )?;
     manager.save()?;
     Ok(())
@@ -120,10 +139,18 @@ fn delete_model_cmd(
     provider_id: String,
     model_id: String,
 ) -> Result<(), String> {
+    println!("[DEBUG] delete_model_cmd command invoked for provider: '{}', model: '{}'", provider_id, model_id);
     let mut manager = state.0.lock().map_err(|e| e.to_string())?;
     let _ = manager.load();
+    let exists = manager.config.models.providers.get(&provider_id)
+        .map(|p| p.models.iter().any(|m| m.id == model_id))
+        .unwrap_or(false);
+    println!("[DEBUG] delete_model_cmd before deletion: exists = {}", exists);
+    
     manager.delete_model(&provider_id, &model_id)?;
     manager.save()?;
+    
+    println!("[DEBUG] delete_model_cmd after deletion and save completed successfully");
     Ok(())
 }
 
@@ -318,7 +345,7 @@ fn get_key_from_plugin_catalog(file_path: &Path, provider_id: &str) -> Option<St
 }
 
 #[tauri::command]
-fn get_provider_default_key_cmd(provider_id: String) -> Option<String> {
+fn get_provider_default_key_cmd(state: State<'_, ConfigState>, provider_id: String) -> Option<String> {
     let provider_lower = provider_id.to_lowercase();
     let env_var_name = match provider_lower.as_str() {
         "openai" => "OPENAI_API_KEY",
@@ -338,8 +365,23 @@ fn get_provider_default_key_cmd(provider_id: String) -> Option<String> {
     }
     
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+
+    // 2. 如果是 Hermes 激活状态，直接尝试 ~/.hermes/.env
+    let is_hermes = if let Ok(manager) = state.0.lock() {
+        manager.metadata.active_agent.as_deref() == Some("hermes")
+    } else {
+        false
+    };
+
+    if is_hermes {
+        let hermes_env = home.join(".hermes").join(".env");
+        if let Some(key) = get_env_from_file(&hermes_env, env_var_name) {
+            std::env::set_var(env_var_name, &key);
+            return Some(key);
+        }
+    }
     
-    // 2. 优先从 openclaw 插件目录的 catalog.json 物理文件读取
+    // 3. 优先从 openclaw 插件目录的 catalog.json 物理文件读取
     let folder_name = match provider_lower.as_str() {
         "minimax-cn" => "minimax",
         "gemini" => "google",
@@ -358,7 +400,7 @@ fn get_provider_default_key_cmd(provider_id: String) -> Option<String> {
         resolved_key = get_key_from_plugin_catalog(&plugin_catalog_path, "minimax");
     }
     
-    // 3. 如果没读到，尝试从官方/第三方其它独立凭证物理文件读取
+    // 4. 如果没读到，尝试从官方/第三方其它独立凭证物理文件读取
     if resolved_key.is_none() {
         resolved_key = match provider_lower.as_str() {
             "minimax" | "minimax-cn" => {
@@ -387,12 +429,12 @@ fn get_provider_default_key_cmd(provider_id: String) -> Option<String> {
         };
     }
 
-    // 4. 作为 fallback 尝试当前目录下的 .env 读取
+    // 5. 作为 fallback 尝试当前目录下的 .env 读取
     if resolved_key.is_none() {
         resolved_key = get_env_from_file(Path::new(".env"), env_var_name);
     }
     
-    // 5. 尝试从 ~/.openclaw/.env 读取
+    // 6. 尝试从 ~/.openclaw/.env 读取
     if resolved_key.is_none() {
         let openclaw_env = home.join(".openclaw").join(".env");
         resolved_key = get_env_from_file(&openclaw_env, env_var_name);
@@ -407,28 +449,39 @@ fn get_provider_default_key_cmd(provider_id: String) -> Option<String> {
 }
 
 #[tauri::command]
-fn start_process_cmd(state: State<'_, ProcessState>, binary_path: String) -> Result<u32, String> {
+fn start_process_cmd(
+    config_state: State<'_, ConfigState>,
+    process_state: State<'_, ProcessState>,
+    binary_path: String,
+) -> Result<u32, String> {
     println!("[DEBUG] start_process_cmd command invoked with path: '{}'", binary_path);
-    let mut manager = state.0.lock().map_err(|e| e.to_string())?;
-    *manager = ProcessManager::new(&binary_path);
+    let mut manager = get_active_pm(&config_state, &process_state)?;
+    manager.binary_path = binary_path;
     let res = manager.start();
     println!("[DEBUG] start_process_cmd result: {:?}", res);
     res
 }
 
 #[tauri::command]
-fn stop_process_cmd(state: State<'_, ProcessState>) -> Result<(), String> {
+fn stop_process_cmd(
+    config_state: State<'_, ConfigState>,
+    process_state: State<'_, ProcessState>,
+) -> Result<(), String> {
     println!("[DEBUG] stop_process_cmd command invoked");
-    let mut manager = state.0.lock().map_err(|e| e.to_string())?;
+    let mut manager = get_active_pm(&config_state, &process_state)?;
     let res = manager.stop();
     println!("[DEBUG] stop_process_cmd result: {:?}", res);
     res
 }
 
 #[tauri::command]
-fn hot_restart_cmd(state: State<'_, ProcessState>, binary_path: String) -> Result<u32, String> {
+fn hot_restart_cmd(
+    config_state: State<'_, ConfigState>,
+    process_state: State<'_, ProcessState>,
+    binary_path: String,
+) -> Result<u32, String> {
     println!("[DEBUG] hot_restart_cmd command invoked with path: '{}'", binary_path);
-    let mut manager = state.0.lock().map_err(|e| e.to_string())?;
+    let mut manager = get_active_pm(&config_state, &process_state)?;
     manager.binary_path = binary_path;
     let res = manager.hot_restart();
     println!("[DEBUG] hot_restart_cmd result: {:?}", res);
@@ -436,8 +489,11 @@ fn hot_restart_cmd(state: State<'_, ProcessState>, binary_path: String) -> Resul
 }
 
 #[tauri::command]
-fn check_process_running_cmd(state: State<'_, ProcessState>) -> bool {
-    if let Ok(manager) = state.0.lock() {
+fn check_process_running_cmd(
+    config_state: State<'_, ConfigState>,
+    process_state: State<'_, ProcessState>,
+) -> bool {
+    if let Ok(manager) = get_active_pm(&config_state, &process_state) {
         manager.is_running()
     } else {
         false
@@ -445,8 +501,11 @@ fn check_process_running_cmd(state: State<'_, ProcessState>) -> bool {
 }
 
 #[tauri::command]
-fn get_gateway_logs(state: State<'_, ProcessState>) -> Vec<String> {
-    if let Ok(manager) = state.0.lock() {
+fn get_gateway_logs(
+    config_state: State<'_, ConfigState>,
+    process_state: State<'_, ProcessState>,
+) -> Vec<String> {
+    if let Ok(manager) = get_active_pm(&config_state, &process_state) {
         manager.ensure_logs_follow_running();
         manager.logs.lock().unwrap().clone()
     } else {
@@ -482,27 +541,86 @@ fn validate_binary_path_cmd(path: String) -> bool {
     }
 }
 
+#[tauri::command]
+fn switch_agent_cmd(
+    state: State<'_, ConfigState>,
+    process_state: State<'_, ProcessState>,
+    agent_type: String,
+) -> Result<(), String> {
+    println!("[DEBUG] switch_agent_cmd Tauri command invoked with agent_type: '{}'", agent_type);
+    
+    let mut manager = state.0.lock().map_err(|e| e.to_string())?;
+    
+    // 1. 修改并保存全局元数据
+    manager.global_metadata.active_agent = Some(agent_type.clone());
+    
+    let default_binary = if agent_type == "hermes" {
+        "hermes gateway"
+    } else {
+        "openclaw"
+    };
+    
+    manager.global_metadata.custom_binary_path = Some(default_binary.to_string());
+    
+    manager.save_global_metadata()?;
+    manager.resolve_paths();
+    
+    // 2. 同步修改当前运行中的对应进程管理器的 binary_path
+    if agent_type == "hermes" {
+        if let Ok(mut pm) = process_state.hermes.lock() {
+            pm.binary_path = default_binary.to_string();
+        }
+    } else {
+        if let Ok(mut pm) = process_state.openclaw.lock() {
+            pm.binary_path = default_binary.to_string();
+        }
+    }
+    
+    // 3. 极其关键：立刻重新 load 对应的配置文件到内存中，以供前端下次获取正确配置
+    manager.load()?;
+    println!("[DEBUG] switch_agent_cmd completed. active_agent: {:?}, config_path: {:?}", manager.global_metadata.active_agent, manager.config_path);
+    
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "macos")]
     fix_macos_env_path();
 
-    let (config_path, meta_path) = get_paths();
-    let mut config_manager = ConfigManager::new(config_path, meta_path);
+    let global_meta_path = get_global_meta_path();
+    let mut config_manager = ConfigManager::new(global_meta_path);
     
-    // 如果加载的元数据中包含自定义的执行路径，则默认使用它，否则退回 openclaw
-    let default_binary = if let Ok(_) = config_manager.load() {
-        config_manager.metadata.custom_binary_path.clone().unwrap_or_else(|| "openclaw".to_string())
+    let active_agent = if let Ok(_) = config_manager.load() {
+        config_manager.global_metadata.active_agent.clone().unwrap_or_else(|| "openclaw".to_string())
     } else {
         "openclaw".to_string()
     };
 
-    let process_manager = ProcessManager::new(&default_binary);
+    let custom_path = config_manager.global_metadata.custom_binary_path.clone();
+
+    let openclaw_binary = if active_agent == "openclaw" {
+        custom_path.clone().unwrap_or_else(|| "openclaw".to_string())
+    } else {
+        "openclaw".to_string()
+    };
+
+    let hermes_binary = if active_agent == "hermes" {
+        custom_path.clone().unwrap_or_else(|| "hermes gateway".to_string())
+    } else {
+        "hermes gateway".to_string()
+    };
+
+    let openclaw_pm = ProcessManager::new(&openclaw_binary);
+    let hermes_pm = ProcessManager::new(&hermes_binary);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(ConfigState(Mutex::new(config_manager)))
-        .manage(ProcessState(Mutex::new(process_manager)))
+        .manage(ProcessState {
+            openclaw: Mutex::new(openclaw_pm),
+            hermes: Mutex::new(hermes_pm),
+        })
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
@@ -520,6 +638,7 @@ pub fn run() {
             get_gateway_logs,
             validate_binary_path_cmd,
             get_provider_default_key_cmd,
+            switch_agent_cmd,
             updater::check_for_update_cmd,
             updater::install_update_cmd
         ])

@@ -9,6 +9,12 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/版本-2.3.0-blue" alt="version">
+  <img src="https://img.shields.io/badge/OpenClaw-✓-green" alt="openclaw">
+  <img src="https://img.shields.io/badge/Hermes-✓-purple" alt="hermes">
+</p>
+
+<p align="center">
   <a href="README.md">English Version / 英文版</a>
 </p>
 
@@ -22,9 +28,17 @@
 
 ---
 
-## 🎯 核心价值与典型应用场景
+## ✨ v2.3.0 更新内容
 
-在开发或生产中配置 Agent 路由时，本管理器能为您解决以下痛点问题：
+- 🟣 **支持 Hermes Agent** — 全面支持 [Hermes](https://github.com/swizardlv/hermes)，与 OpenClaw 并列。一键切换 Agent 模式，管理器自动读写各 Agent 的原生配置格式（`config.yaml` + `.env`）。
+- 🔍 **实时拉取模型列表** — 官方渠道与自定义 Endpoint 两个 Tab 均新增 **拉取可用模型** 按钮，实时请求 `/models` 接口获取完整列表，不再依赖硬编码静态列表。
+- 🔧 **自定义 Endpoint 修复** — API Key 改为必填；Base URL 自动追加 `/models` 路径；HTTP 错误码（401、403 等）现以可读文字展示。
+- 💾 **自定义 Provider 持久化** — Hermes 模式下通过自定义 Endpoint 新增的 Provider 及其配置，现在可在重启后正确还原。
+- 🎛️ **交互一致性** — 所有新增模型弹窗中，拉取成功后默认全不选，与编辑现有 Provider 的行为保持一致。
+
+---
+
+## 🎯 核心价值与典型应用场景
 
 ### 1. 告别脆弱的手动配置，防止格式错误
 * **核心价值**：手动在终端里修改 JSON/YAML 配置文件极易因为缺失逗号或括号导致网关服务崩溃。
@@ -44,13 +58,22 @@
 * **核心价值**：在长流程任务中，若主模型 API 限制或网络波动，整个 Agent 运行就会彻底中断。
 * **场景应用**：
   * 在右侧的 **路由编排区** 选择您的 **默认路由模型**。
-  * 拖拽式或列表化定制您的 **备用降级链路**。当主模型发生波动时，路由网关会自动把请求无缝降级至备选模型，保证 Agent 业务不停机。
+  * 列表化定制您的 **备用降级链路**。当主模型发生波动时，路由网关会自动把请求无缝降级至备选模型，保证 Agent 业务不停机。
 
 ### 4. 彻底同步，无 ghost 模型残留
 * **核心价值**：在网关层面关闭某些模型后，下游客户端下拉栏里常常残留已被废弃的 ghost 模型。
 * **场景应用**：
   * 当您在左侧完全关闭某个 Provider 底下的全部模型时，管理器会在保存时联动修改 `openclaw.json` 中的 `plugins.entries`，物理关闭该插件，并清空其 catalog 缓存。
   * 下游客户端重新获取模型列表时，能够得到绝对干净的可用环境。
+
+---
+
+## 🤖 已支持的 Agent
+
+| Agent | 配置格式 | 状态 |
+|---|---|---|
+| [OpenClaw](https://github.com/swizardlv/openclaw) | `~/.openclaw/openclaw.json` | ✅ 完整支持 |
+| [Hermes](https://github.com/swizardlv/hermes) | `~/.hermes/config.yaml` + `.env` | ✅ 完整支持 (v2.3.0+) |
 
 ---
 
@@ -77,9 +100,9 @@ npm run tauri dev
 * **Windows**：原生 `.msi` 安装包
 * **Linux**：`.deb` 及 `.AppImage` 生产包
 
-## ⚠️ macOS 安全提示（应用提示“已损坏，无法打开”）
+## ⚠️ macOS 安全提示（应用提示"已损坏，无法打开"）
 
-由于本应用没有使用苹果官方付费的开发者证书进行签名和公证，从浏览器下载安装后，macOS Gatekeeper 可能会拦截启动，并误报 **“应用已损坏，无法打开”**。
+由于本应用没有使用苹果官方付费的开发者证书进行签名和公证，从浏览器下载安装后，macOS Gatekeeper 可能会拦截启动，并误报 **"应用已损坏，无法打开"**。
 
 若要解决此问题并正常运行应用，请打开终端执行以下命令（解除安全隔离）：
 

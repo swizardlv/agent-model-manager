@@ -138,55 +138,74 @@ impl ProcessManager {
         let mut parts = self.binary_path.split_whitespace();
         let program = parts.next().unwrap_or("openclaw");
         let is_openclaw = program.contains("openclaw");
+        let is_hermes = program.contains("hermes");
 
-        if is_gateway_running && is_external && is_openclaw {
-            if logs_child_guard.is_none() {
-                // 启动 openclaw logs --follow (通过 shell 封装执行)
-                let mut cmd = if cfg!(windows) {
-                    let mut c = Command::new("cmd");
-                    c.arg("/C").arg(format!("\"{}\" logs --follow", program));
-                    c
-                } else {
-                    let mut c = Command::new("sh");
-                    c.arg("-c").arg(format!("\"{}\" logs --follow", program));
-                    c
-                };
+        if is_gateway_running {
+            if is_openclaw && is_external {
+                if logs_child_guard.is_none() {
+                    // 启动 openclaw logs --follow (通过 shell 封装执行)
+                    let mut cmd = if cfg!(windows) {
+                        let mut c = Command::new("cmd");
+                        c.arg("/C").arg(format!("\"{}\" logs --follow", program));
+                        c
+                    } else {
+                        let mut c = Command::new("sh");
+                        c.arg("-c").arg(format!("\"{}\" logs --follow", program));
+                        c
+                    };
 
-                if let Ok(mut l_child) = cmd
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                {
-                    let stdout = l_child.stdout.take();
-                    let logs_clone = self.logs.clone();
-                    if let Some(out) = stdout {
-                        std::thread::spawn(move || {
-                            let reader = BufReader::new(out);
-                            for line in reader.lines() {
-                                if let Ok(line_str) = line {
-                                    let mut guard = logs_clone.lock().unwrap();
-                                    guard.push(format!("[OUT] {}", line_str));
-                                    if guard.len() > 200 {
-                                        guard.remove(0);
+                    if let Ok(mut l_child) = cmd
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .spawn()
+                    {
+                        let stdout = l_child.stdout.take();
+                        let logs_clone = self.logs.clone();
+                        if let Some(out) = stdout {
+                            std::thread::spawn(move || {
+                                let reader = BufReader::new(out);
+                                for line in reader.lines() {
+                                    if let Ok(line_str) = line {
+                                        let mut guard = logs_clone.lock().unwrap();
+                                        guard.push(format!("[OUT] {}", line_str));
+                                        if guard.len() > 200 {
+                                            guard.remove(0);
+                                        }
+                                    } else {
+                                        break;
                                     }
-                                } else {
-                                    break;
                                 }
+                            });
+                        }
+                        *logs_child_guard = Some(l_child);
+                    }
+                } else {
+                    // 检查 logs 子进程自身是否已异常退出，如果是则释放以便下次重建
+                    let mut is_dead = false;
+                    if let Some(ref mut l_child) = *logs_child_guard {
+                        if let Ok(Some(_)) = l_child.try_wait() {
+                            is_dead = true;
+                        }
+                    }
+                    if is_dead {
+                        *logs_child_guard = None;
+                    }
+                }
+            } else if is_hermes {
+                // 读取 ~/.hermes/logs/gateway.log 并更新到 self.logs
+                let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+                let log_path = home.join(".hermes").join("logs").join("gateway.log");
+                if log_path.exists() {
+                    if let Ok(content) = std::fs::read_to_string(&log_path) {
+                        let lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
+                        let start = if lines.len() > 200 { lines.len() - 200 } else { 0 };
+                        if let Ok(mut guard) = self.logs.lock() {
+                            guard.clear();
+                            for line in &lines[start..] {
+                                guard.push(line.clone());
                             }
-                        });
+                        }
                     }
-                    *logs_child_guard = Some(l_child);
-                }
-            } else {
-                // 检查 logs 子进程自身是否已异常退出，如果是则释放以便下次重建
-                let mut is_dead = false;
-                if let Some(ref mut l_child) = *logs_child_guard {
-                    if let Ok(Some(_)) = l_child.try_wait() {
-                        is_dead = true;
-                    }
-                }
-                if is_dead {
-                    *logs_child_guard = None;
                 }
             }
         } else {
@@ -198,11 +217,12 @@ impl ProcessManager {
         }
     }
 
-    /// 终止当前由我们启动的子进程，或系统中的 openclaw 进程
+    /// 终止当前由我们启动的子进程，或系统中的 openclaw/hermes 进程
     pub fn stop(&mut self) -> Result<(), String> {
         let mut parts = self.binary_path.split_whitespace();
         let program = parts.next().unwrap_or("openclaw");
         let is_openclaw = program.contains("openclaw");
+        let is_hermes = program.contains("hermes");
 
         if is_openclaw {
             // 1. 生产环境：使用系统服务原生停止命令 openclaw gateway stop (通过 shell 封装执行)
@@ -234,14 +254,16 @@ impl ProcessManager {
             }
         }
 
-        // 4. 使用 sysinfo 作为兜底，寻找系统中所有含有 "openclaw" 的残留进程进行清理
+        // 4. 使用 sysinfo 作为兜底，寻找系统中所有含有 "openclaw" 或 "hermes" 的残留进程进行清理
         let mut sys = System::new_all();
         sys.refresh_all();
 
+        let search_pattern = if is_hermes { "hermes" } else { "openclaw" };
+
         for (_pid, process) in sys.processes() {
             let name = process.name().to_lowercase();
-            let has_openclaw = name.contains("openclaw") || process.cmd().iter().any(|arg| arg.to_lowercase().contains("openclaw"));
-            if has_openclaw {
+            let has_pattern = name.contains(search_pattern) || process.cmd().iter().any(|arg| arg.to_lowercase().contains(search_pattern));
+            if has_pattern {
                 let _ = process.kill();
             }
         }
@@ -301,24 +323,31 @@ impl ProcessManager {
             }
         }
 
-        // 使用 sysinfo 检索系统中是否存在名为 "openclaw" 或是跟 binary_path 程序名匹配的进程
+        // 使用 sysinfo 检索系统中是否存在名为 "openclaw"/"hermes" 或是跟 binary_path 程序名匹配的进程
         let mut parts = self.binary_path.split_whitespace();
         let program = parts.next().unwrap_or("openclaw").to_lowercase();
         let is_openclaw = program.contains("openclaw");
+        let is_hermes = program.contains("hermes");
 
-        if is_openclaw {
-            let mut sys = System::new_all();
-            sys.refresh_all();
+        if is_openclaw || is_hermes {
+            let sys = System::new_all();
 
             for (_pid, process) in sys.processes() {
-                let name = process.name().to_lowercase();
-                if name.contains("openclaw") || name == program || program.ends_with(&format!("/{}", name)) {
-                    return true;
-                }
-                
-                // 解决 Node.js 脚本在 sysinfo 下进程名识别为 "node" 导致匹配失败的问题
+                let name_lower = process.name().to_lowercase();
                 let cmd = process.cmd();
-                if cmd.iter().any(|arg| arg.to_lowercase().contains("openclaw")) {
+                
+                let is_match = if is_hermes {
+                    name_lower.contains("hermes") || name_lower.contains("hermes_agent") || name_lower.contains("hermes-agent") ||
+                    cmd.iter().any(|arg| {
+                        let arg_lower = arg.to_lowercase();
+                        arg_lower.contains("hermes") || arg_lower.contains("hermes_agent") || arg_lower.contains("hermes-agent")
+                    })
+                } else {
+                    name_lower.contains("openclaw") ||
+                    cmd.iter().any(|arg| arg.to_lowercase().contains("openclaw"))
+                };
+
+                if is_match || name_lower == program || program.ends_with(&format!("/{}", name_lower)) {
                     return true;
                 }
             }
