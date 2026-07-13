@@ -585,9 +585,7 @@ function App() {
     }
   };
 
-  // Delete & Active switches
   const handleDeleteModel = async (providerId: string, modelId: string) => {
-    if (!confirm(lang === "zh" ? `确定要从配置中删除模型 ${providerId}/${modelId} 吗？` : `Are you sure you want to delete ${providerId}/${modelId}?`)) return;
     try {
       await invoke("delete_model_cmd", { providerId, modelId });
       await loadConfig();
@@ -595,7 +593,6 @@ function App() {
       alert(`Error: ${err}`);
     }
   };
-
   const handleToggleModel = async (providerId: string, modelId: string, enabled: boolean) => {
     try {
       await invoke("toggle_model_cmd", { providerId, modelId, enabled });
