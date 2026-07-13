@@ -679,13 +679,20 @@ function App() {
       alert(lang === "zh" ? "请输入 Base URL 后再拉取列表" : "Please enter Base URL before fetching");
       return;
     }
+    if (!customApiKey.trim()) {
+      alert(lang === "zh" ? "请输入 API Key 后再拉取列表" : "Please enter API Key before fetching");
+      return;
+    }
     setIsFetchingCustom(true);
     try {
-      const list: string[] = await invoke("fetch_custom_endpoint_cmd", { url: customBaseUrl });
+      const list: string[] = await invoke("fetch_custom_endpoint_cmd", {
+        url: customBaseUrl,
+        apiKey: customApiKey.trim() || null
+      });
       setFetchedCustomModels(list);
       setSelectedCustomModels(list);
     } catch (err) {
-      alert(`${lang === "zh" ? "拉取失败，请检查 Endpoint 连通性: " : "Fetch failed: "}${err}`);
+      alert(`${lang === "zh" ? "拉取失败，请检查 Endpoint 连通性或 API Key 是否正确: " : "Fetch failed, check endpoint connectivity or API Key: "}${err}`);
     } finally {
       setIsFetchingCustom(false);
     }
@@ -1575,11 +1582,12 @@ function App() {
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">{t.apiKey}</label>
+                  <label className="form-label">{t.apiKeyReq}</label>
                   <input 
-                    type="password" 
+                    type="password"
+                    required
                     className="input-control" 
-                    placeholder="API Key (Optional)"
+                    placeholder="API Key"
                     value={customApiKey}
                     onChange={e => setCustomApiKey(e.target.value)}
                   />
