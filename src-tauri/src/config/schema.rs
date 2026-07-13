@@ -137,6 +137,11 @@ pub struct ManagerMetadata {
     /// Hermes 用户自定义新增的非内置模型（按 provider/model 格式存储）
     #[serde(default)]
     pub extra_hermes_models: Vec<ModelConfigBackup>,
+
+    /// Hermes 用户自定义 Provider 的配置（apiKey/baseUrl 等），key 为 provider_id
+    /// 仅用于完全自定义的非内置 Provider（不在内置列表和 other_known 列表中）
+    #[serde(default)]
+    pub custom_hermes_providers: std::collections::HashMap<String, ProviderConfig>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]

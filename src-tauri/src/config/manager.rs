@@ -425,6 +425,51 @@ impl ConfigManager {
                 }
             }
 
+            // 还原用户自定义的完全非内置 Provider 及其模型（add_model_cmd 写入 extra_hermes_models 的数据）
+            {
+                let builtin_ids: std::collections::HashSet<String> = crate::scraper::ScraperManager::get_builtin_providers()
+                    .into_iter().map(|p| p.id).collect();
+                let other_known: std::collections::HashSet<&str> = [
+                    "openai-api", "nvidia", "xai", "alibaba", "novita", "zai",
+                    "kimi-coding", "kimi-coding-cn", "arcee", "gmi", "kilocode", "xiaomi",
+                    "tencent-tokenhub", "opencode-zen", "opencode-go", "huggingface", "stepfun"
+                ].iter().cloned().collect();
+
+                for extra in &self.metadata.extra_hermes_models {
+                    let prov_id = &extra.provider_id;
+                    // 只处理完全自定义的 Provider（内置和 other_known 已在上面循环里处理）
+                    if builtin_ids.contains(prov_id.as_str()) || other_known.contains(prov_id.as_str()) {
+                        continue;
+                    }
+                    let model_key = format!("{}/{}", prov_id, extra.model.id);
+                    if self.metadata.disabled_models.contains(&model_key) {
+                        continue;
+                    }
+                    let custom_hermes_providers = &self.metadata.custom_hermes_providers;
+                    let prov_entry = claw_config.models.providers.entry(prov_id.clone())
+                        .or_insert_with(|| {
+                            // 优先从 custom_hermes_providers 读取持久化的配置
+                            if let Some(saved) = custom_hermes_providers.get(prov_id.as_str()) {
+                                let mut p = ProviderConfig::default();
+                                p.api_key = saved.api_key.clone();
+                                p.base_url = saved.base_url.clone();
+                                p.api = saved.api.clone();
+                                p
+                            } else {
+                                // 回退：从 .env 读取 apiKey
+                                let env_key = get_hermes_env_key(prov_id);
+                                let api_key = envs.get(&env_key).filter(|s| !s.trim().is_empty()).cloned();
+                                let mut p = ProviderConfig::default();
+                                p.api_key = api_key;
+                                p
+                            }
+                        });
+                    if !prov_entry.models.iter().any(|m| m.id == extra.model.id) {
+                        prov_entry.models.push(extra.model.clone());
+                    }
+                }
+            }
+
             self.config = claw_config;
 
             // 同样为 Hermes 运行已被禁用模型的修剪与过滤，以支持内置模型的删除与启用控制
@@ -545,7 +590,15 @@ impl ConfigManager {
             // 4. 计算并持久化用户自定义新增的非内置模型到 extra_hermes_models
             {
                 let builtin_providers = crate::scraper::ScraperManager::get_builtin_providers();
+                let other_known: std::collections::HashSet<&str> = [
+                    "openai-api", "nvidia", "xai", "alibaba", "novita", "zai",
+                    "kimi-coding", "kimi-coding-cn", "arcee", "gmi", "kilocode", "xiaomi",
+                    "tencent-tokenhub", "opencode-zen", "opencode-go", "huggingface", "stepfun"
+                ].iter().cloned().collect();
+
                 let mut extra_models: Vec<crate::config::schema::ModelConfigBackup> = Vec::new();
+                let mut custom_providers: std::collections::HashMap<String, ProviderConfig> = std::collections::HashMap::new();
+
                 for prov_info in &builtin_providers {
                     if let Some(prov_config) = self.config.models.providers.get(&prov_info.id) {
                         for model in &prov_config.models {
@@ -568,9 +621,18 @@ impl ConfigManager {
                                 model: model.clone(),
                             });
                         }
+                        // 若是完全自定义（也不在 other_known 里），额外持久化 Provider 级配置
+                        if !other_known.contains(prov_id.as_str()) {
+                            let mut saved_config = ProviderConfig::default();
+                            saved_config.api_key = prov_config.api_key.clone();
+                            saved_config.base_url = prov_config.base_url.clone();
+                            saved_config.api = prov_config.api.clone();
+                            custom_providers.insert(prov_id.clone(), saved_config);
+                        }
                     }
                 }
                 self.metadata.extra_hermes_models = extra_models;
+                self.metadata.custom_hermes_providers = custom_providers;
             }
 
             // 5. 写回 config.yaml
