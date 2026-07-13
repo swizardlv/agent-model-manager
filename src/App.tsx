@@ -1179,7 +1179,7 @@ function App() {
                 </div>
               ) : (
                 <div className="active-models-list">
-                  {Object.keys(groupedModels).map(providerId => {
+                  {Object.keys(groupedModels).sort((a, b) => a.localeCompare(b)).map(providerId => {
                     const isCollapsed = collapsedProviders[providerId] !== undefined ? collapsedProviders[providerId] : true;
                     const enabledCount = groupedModels[providerId].filter(m => m.enabled).length;
                     return (
@@ -1227,7 +1227,7 @@ function App() {
                         {/* Group Body (Collapsible) */}
                         {!isCollapsed && (
           <div className="provider-group-body" style={{ padding: "0 10px 10px 10px" }}>
-                            {groupedModels[providerId].map(({ modelId, enabled, key, contextWindow, maxTokens }) => {
+                            {[...groupedModels[providerId]].sort((a, b) => a.modelId.localeCompare(b.modelId)).map(({ modelId, enabled, key, contextWindow, maxTokens }) => {
                               const isDefault = config.agents.defaults.model.primary === key;
                               const latencyInfo = latencyMap[key];
 
