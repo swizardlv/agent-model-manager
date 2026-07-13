@@ -120,7 +120,9 @@ const OFFICIAL_BASE_URLS: Record<string, string> = {
   openrouter: "https://openrouter.ai/api/v1",
   groq: "https://api.groq.com/openai/v1",
   together: "https://api.together.xyz/v1",
-  mistral: "https://api.mistral.ai/v1"
+  mistral: "https://api.mistral.ai/v1",
+  minimax: "https://api.minimaxi.chat/v1",
+  "minimax-cn": "https://api.minimax.chat/v1"
 };
 
 // Ctx 可选的预设列表
@@ -1744,10 +1746,9 @@ function App() {
               </div>
 
               <div className="form-group">
-                <label className="form-label">{t.baseUrlReq}</label>
+                <label className="form-label">{t.baseUrl}</label>
                 <input 
                   type="url" 
-                  required
                   className="input-control" 
                   placeholder="Base URL"
                   value={pullingBaseUrl}
