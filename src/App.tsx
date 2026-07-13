@@ -666,13 +666,13 @@ function App() {
         apiKey: libApiKey.trim()
       });
       setFetchedLibModels(list);
-      setSelectedLibModels(list);
+      setSelectedLibModels([]);
     } catch (err) {
       // 拉取失败时降级展示内置默认模型列表
       const fallback = (selectedLibProvider?.default_models || []) as string[];
       if (fallback.length > 0) {
         setFetchedLibModels(fallback);
-        setSelectedLibModels(fallback);
+        setSelectedLibModels([]);
         alert(lang === "zh"
           ? `实时拉取失败，已展示内置默认模型列表。错误: ${err}`
           : `Fetch failed, showing built-in default models. Error: ${err}`);
@@ -740,7 +740,7 @@ function App() {
         apiKey: customApiKey.trim() || null
       });
       setFetchedCustomModels(list);
-      setSelectedCustomModels(list);
+      setSelectedCustomModels([]);
     } catch (err) {
       alert(`${lang === "zh" ? "拉取失败，请检查 Endpoint 连通性或 API Key 是否正确: " : "Fetch failed, check endpoint connectivity or API Key: "}${err}`);
     } finally {
