@@ -300,7 +300,7 @@ impl ConfigManager {
                 prov_config.api_key = api_key;
 
                 if let Some(ref model_conf) = hermes_yaml.model {
-                    if model_conf.provider.as_deref() == Some(prov_id) {
+                    if model_conf.provider.as_deref() == Some(prov_id) && !is_bundled_provider(prov_id) {
                         prov_config.base_url = model_conf.base_url.clone();
                     }
                 }
@@ -358,7 +358,7 @@ impl ConfigManager {
                     prov_config.api_key = api_key;
 
                     if let Some(ref model_conf) = hermes_yaml.model {
-                        if model_conf.provider.as_deref() == Some(prov_id) {
+                        if model_conf.provider.as_deref() == Some(prov_id) && !is_bundled_provider(prov_id) {
                             prov_config.base_url = model_conf.base_url.clone();
                         }
                     }
@@ -396,7 +396,7 @@ impl ConfigManager {
                         prov_config.api_key = api_key;
                         
                         if let Some(ref model_conf) = hermes_yaml.model {
-                            if model_conf.provider.as_deref() == Some(primary_prov) {
+                            if model_conf.provider.as_deref() == Some(primary_prov) && !is_bundled_provider(primary_prov) {
                                 prov_config.base_url = model_conf.base_url.clone();
                             }
                         }
