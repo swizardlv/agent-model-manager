@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { 
   Play, 
   Square, 
@@ -516,7 +517,16 @@ function App() {
   };
 
   const handleInstallUpdate = async () => {
-    if (!updateInfo || !updateInfo.download_url) return;
+    if (!updateInfo) return;
+    if (!updateInfo.download_url) {
+      try {
+        await openUrl(`https://github.com/swizardlv/agent-model-manager/releases/tag/v${updateInfo.latest_version}`);
+        setShowUpdateModal(false);
+      } catch (err) {
+        alert(lang === "zh" ? `打开链接失败: ${err}` : `Failed to open link: ${err}`);
+      }
+      return;
+    }
     setInstallingUpdate(true);
     try {
       await invoke("install_update_cmd", { downloadUrl: updateInfo.download_url });
@@ -1998,12 +2008,16 @@ function App() {
                 type="button" 
                 className="btn btn-primary" 
                 onClick={handleInstallUpdate}
-                disabled={installingUpdate || !updateInfo.download_url}
+                disabled={installingUpdate}
               >
                 {installingUpdate ? (
                   lang === "zh" ? "正在升级..." : "Updating..."
                 ) : (
-                  lang === "zh" ? "立即升级" : "Update Now"
+                  !updateInfo.download_url ? (
+                    lang === "zh" ? "去浏览器下载" : "Download in Browser"
+                  ) : (
+                    lang === "zh" ? "立即升级" : "Update Now"
+                  )
                 )}
               </button>
             </div>
