@@ -685,8 +685,13 @@ function App() {
     }
     setIsFetchingCustom(true);
     try {
+      // 自动拼接 /models 路径，和 existing provider 拉取逻辑保持一致
+      let fetchUrl = customBaseUrl.trim().replace(/\/$/, "");
+      if (!fetchUrl.endsWith("/models") && !fetchUrl.endsWith("/models/")) {
+        fetchUrl = `${fetchUrl}/models`;
+      }
       const list: string[] = await invoke("fetch_custom_endpoint_cmd", {
-        url: customBaseUrl,
+        url: fetchUrl,
         apiKey: customApiKey.trim() || null
       });
       setFetchedCustomModels(list);

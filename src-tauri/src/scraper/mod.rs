@@ -212,7 +212,15 @@ impl ScraperManager {
             .await
             .map_err(|e| format!("Network request failed: {}", e))?;
 
+        // 先检查 HTTP 状态码，非 2xx 返回有意义的错误信息
+        let status = res.status();
         let body = res.text().await.map_err(|e| e.to_string())?;
+
+        if !status.is_success() {
+            // 截取 body 前 300 字符，避免错误信息过长
+            let snippet = if body.len() > 300 { &body[..300] } else { &body };
+            return Err(format!("HTTP {} {}: {}", status.as_u16(), status.canonical_reason().unwrap_or(""), snippet));
+        }
 
         // 1. 尝试解析为 OpenAI 标准格式 {"data": [{"id": "model-1"}]}
         if let Ok(openai_res) = serde_json::from_str::<OpenAiModelsResponse>(&body) {
@@ -229,7 +237,11 @@ impl ScraperManager {
             return Ok(arr_res);
         }
 
-        Err("Failed to parse custom endpoint models. Supported formats: OpenAI /v1/models, JSON with 'models' array, or pure JSON array of strings.".to_string())
+        Err(format!(
+            "Failed to parse endpoint response. Status: {}. Body snippet: {}",
+            status.as_u16(),
+            if body.len() > 200 { &body[..200] } else { &body }
+        ))
     }
 
     /// 校验模型的连通性 (连接性/可用性检查)
