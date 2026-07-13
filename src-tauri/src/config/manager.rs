@@ -294,7 +294,7 @@ impl ConfigManager {
             for prov_info in list_providers {
                 let prov_id = &prov_info.id;
                 let env_key = get_hermes_env_key(prov_id);
-                let api_key = envs.get(&env_key).cloned();
+                let api_key = envs.get(&env_key).filter(|s| !s.trim().is_empty()).cloned();
                 
                 let mut prov_config = ProviderConfig::default();
                 prov_config.api_key = api_key;
@@ -353,7 +353,7 @@ impl ConfigManager {
             for prov_id in other_provider_ids {
                 if !claw_config.models.providers.contains_key(prov_id) {
                     let env_key = get_hermes_env_key(prov_id);
-                    let api_key = envs.get(&env_key).cloned();
+                    let api_key = envs.get(&env_key).filter(|s| !s.trim().is_empty()).cloned();
                     let mut prov_config = ProviderConfig::default();
                     prov_config.api_key = api_key;
 
@@ -391,7 +391,7 @@ impl ConfigManager {
                     
                     if !claw_config.models.providers.contains_key(primary_prov) {
                         let env_key = get_hermes_env_key(primary_prov);
-                        let api_key = envs.get(&env_key).cloned();
+                        let api_key = envs.get(&env_key).filter(|s| !s.trim().is_empty()).cloned();
                         let mut prov_config = ProviderConfig::default();
                         prov_config.api_key = api_key;
                         
@@ -525,10 +525,9 @@ impl ConfigManager {
             // 3. 更新 .env
             let mut envs = load_env_file(&hermes_env_path);
             for (prov_id, prov_config) in &self.config.models.providers {
-                if let Some(ref api_key) = prov_config.api_key {
-                    let env_key = get_hermes_env_key(prov_id);
-                    envs.insert(env_key, api_key.clone());
-                }
+                let env_key = get_hermes_env_key(prov_id);
+                let val = prov_config.api_key.as_deref().unwrap_or("").trim().to_string();
+                envs.insert(env_key, val);
             }
             save_env_file(&hermes_env_path, &envs)?;
 
@@ -822,7 +821,9 @@ fn save_env_file(path: &Path, envs: &std::collections::HashMap<String, String>) 
                 if let Some(pos) = trimmed.find('=') {
                     let k = trimmed[..pos].trim();
                     if let Some(new_val) = envs.get(k) {
-                        lines.push(format!("{}={}", k, new_val));
+                        if !new_val.is_empty() {
+                            lines.push(format!("{}={}", k, new_val));
+                        }
                         updated_keys.insert(k.to_string());
                     } else {
                         lines.push(line.to_string());
@@ -832,14 +833,16 @@ fn save_env_file(path: &Path, envs: &std::collections::HashMap<String, String>) 
                 }
             }
             for (k, v) in envs {
-                if !updated_keys.contains(k) {
+                if !updated_keys.contains(k) && !v.is_empty() {
                     lines.push(format!("{}={}", k, v));
                 }
             }
         }
     } else {
         for (k, v) in envs {
-            lines.push(format!("{}={}", k, v));
+            if !v.is_empty() {
+                lines.push(format!("{}={}", k, v));
+            }
         }
     }
 
