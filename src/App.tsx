@@ -1746,11 +1746,14 @@ function App() {
               </div>
 
               <div className="form-group">
-                <label className="form-label">{t.baseUrl}</label>
+                <label className="form-label">
+                  {pullingProviderId && OFFICIAL_BASE_URLS[pullingProviderId] ? t.baseUrl : t.baseUrlReq}
+                </label>
                 <input 
                   type="url" 
+                  required={!(pullingProviderId && OFFICIAL_BASE_URLS[pullingProviderId])}
                   className="input-control" 
-                  placeholder="Base URL"
+                  placeholder={pullingProviderId && OFFICIAL_BASE_URLS[pullingProviderId] ? "Base URL" : "Base URL (Required)"}
                   value={pullingBaseUrl}
                   onChange={e => setPullingBaseUrl(e.target.value)}
                 />
