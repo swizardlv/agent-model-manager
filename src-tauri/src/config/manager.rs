@@ -340,6 +340,17 @@ impl ConfigManager {
                     }
                 }
 
+                // 还原用户自定义新增的非内置模型
+                for extra in &self.metadata.extra_hermes_models {
+                    if extra.provider_id == *prov_id {
+                        let model_key = format!("{}/{}", prov_id, extra.model.id);
+                        if !self.metadata.disabled_models.contains(&model_key)
+                            && !models.iter().any(|m| m.id == extra.model.id) {
+                            models.push(extra.model.clone());
+                        }
+                    }
+                }
+
                 prov_config.models = models;
                 claw_config.models.providers.insert(prov_id.clone(), prov_config);
             }
@@ -531,7 +542,38 @@ impl ConfigManager {
             }
             save_env_file(&hermes_env_path, &envs)?;
 
-            // 4. 写回 config.yaml
+            // 4. 计算并持久化用户自定义新增的非内置模型到 extra_hermes_models
+            {
+                let builtin_providers = crate::scraper::ScraperManager::get_builtin_providers();
+                let mut extra_models: Vec<crate::config::schema::ModelConfigBackup> = Vec::new();
+                for prov_info in &builtin_providers {
+                    if let Some(prov_config) = self.config.models.providers.get(&prov_info.id) {
+                        for model in &prov_config.models {
+                            if !prov_info.default_models.contains(&model.id) {
+                                extra_models.push(crate::config::schema::ModelConfigBackup {
+                                    provider_id: prov_info.id.clone(),
+                                    model: model.clone(),
+                                });
+                            }
+                        }
+                    }
+                }
+                // 同时保留非内置 provider（其他自定义 provider 的所有模型都算 extra）
+                let builtin_ids: std::collections::HashSet<_> = builtin_providers.iter().map(|p| p.id.clone()).collect();
+                for (prov_id, prov_config) in &self.config.models.providers {
+                    if !builtin_ids.contains(prov_id) {
+                        for model in &prov_config.models {
+                            extra_models.push(crate::config::schema::ModelConfigBackup {
+                                provider_id: prov_id.clone(),
+                                model: model.clone(),
+                            });
+                        }
+                    }
+                }
+                self.metadata.extra_hermes_models = extra_models;
+            }
+
+            // 5. 写回 config.yaml
             let yaml_content = serde_yaml::to_string(&hermes_yaml)
                 .map_err(|e| format!("Failed to serialize config to YAML: {}", e))?;
             
@@ -541,7 +583,7 @@ impl ConfigManager {
             fs::write(&hermes_config_path, yaml_content)
                 .map_err(|e| format!("Failed to write config.yaml: {}", e))?;
 
-            // 5. 保存元数据
+            // 6. 保存元数据
             if let Some(parent) = self.meta_path.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("Failed to create metadata dir: {}", e))?;
             }

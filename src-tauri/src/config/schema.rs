@@ -133,6 +133,10 @@ pub struct ManagerMetadata {
     /// 备份的被禁用 Provider 自身配置
     #[serde(default)]
     pub disabled_provider_configs: std::collections::HashMap<String, ProviderConfig>,
+
+    /// Hermes 用户自定义新增的非内置模型（按 provider/model 格式存储）
+    #[serde(default)]
+    pub extra_hermes_models: Vec<ModelConfigBackup>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
