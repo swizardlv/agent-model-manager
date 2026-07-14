@@ -49,8 +49,8 @@ fn is_newer_version(current: &str, latest: &str) -> bool {
 }
 
 #[tauri::command]
-pub async fn check_for_update_cmd() -> Result<UpdateInfo, String> {
-    let current_version = env!("CARGO_PKG_VERSION").to_string();
+pub async fn check_for_update_cmd(app: tauri::AppHandle) -> Result<UpdateInfo, String> {
+    let current_version = app.package_info().version.to_string();
     
     let client = reqwest::Client::new();
     let url = "https://api.github.com/repos/swizardlv/agent-model-manager/releases/latest";
