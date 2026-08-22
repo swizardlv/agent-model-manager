@@ -335,6 +335,21 @@ impl ProcessManager {
             for (_pid, process) in sys.processes() {
                 let name_lower = process.name().to_lowercase();
                 let cmd = process.cmd();
+
+                // 排除当前管理软件本身
+                if name_lower.contains("agent-model-manager") || cmd.iter().any(|arg| arg.to_lowercase().contains("agent-model-manager")) {
+                    continue;
+                }
+
+                // 排除日志跟踪、状态查询等非 Gateway 节点服务从属/CLI辅助进程
+                let is_auxiliary = name_lower.contains("openclaw-logs") || cmd.iter().any(|arg| {
+                    let arg_lower = arg.to_lowercase();
+                    arg_lower.contains("logs") || arg_lower == "--follow" || arg_lower == "status"
+                });
+
+                if is_auxiliary {
+                    continue;
+                }
                 
                 let is_match = if is_hermes {
                     name_lower.contains("hermes") || name_lower.contains("hermes_agent") || name_lower.contains("hermes-agent") ||
