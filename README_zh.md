@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/版本-2.3.0-blue" alt="version">
+  <img src="https://img.shields.io/badge/版本-2.3.1-blue" alt="version">
   <img src="https://img.shields.io/badge/OpenClaw-✓-green" alt="openclaw">
   <img src="https://img.shields.io/badge/Hermes-✓-purple" alt="hermes">
 </p>

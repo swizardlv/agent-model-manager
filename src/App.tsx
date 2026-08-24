@@ -360,7 +360,7 @@ function App() {
     fetchProviders();
     checkProcessStatus();
     // 从 tauri.conf.json 动态读取版本号，tauri.conf.json 是唯一来源
-    getVersion().then(v => setAppVersion(v)).catch(() => setAppVersion("2.3.0"));
+    getVersion().then(v => setAppVersion(v)).catch(() => setAppVersion("2.3.1"));
 
     // Check system stored preferences
     const savedTheme = localStorage.getItem("theme") as "light" | "dark" | null;
@@ -1005,7 +1005,7 @@ function App() {
         <div className="brand-section">
           <BrandLogo size={24} className="brand-icon text-indigo-400" />
           <h1 className="brand-title">Agent Model Manager</h1>
-          <span className="brand-tag">{appVersion ? `v${appVersion}` : "v2.3.0"}</span>
+          <span className="brand-tag">{appVersion ? `v${appVersion}` : "v2.3.1"}</span>
 
           {/* 精美的 Segmented Control Agent 切换器 */}
           <div className="agent-segmented-control" style={{
